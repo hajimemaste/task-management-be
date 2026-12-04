@@ -3,7 +3,7 @@ import { IFirebaseUpload } from "./firebase.interface";
 
 export type AuthProvider = "local" | "google";
 export type AccountStatus = "pending" | "approved" | "rejected" | "disabled";
-export type UserRole = "user" | "admin";
+export type UserRole = "user" | "admin" | "dev";
 
 export interface IUser extends Document {
   email: string;

@@ -1,6 +1,8 @@
+import { isSandboxDb } from "./requestContext";
 import { resend } from "../configs/resend.config";
 
 export const sendOTPEmail = async (email: string, otp: string) => {
+  if (isSandboxDb()) return console.log(`✉️ [SANDBOX_DB] bỏ qua gửi mail tới ${email}`);
   try {
     const { data, error } = await resend.emails.send({
       from: "Task Management <support@mail.task-api.online>",
@@ -28,6 +30,7 @@ export const sendOTPEmail = async (email: string, otp: string) => {
 };
 
 export const sendApproveAccountEmail = async (email: string, name: string) => {
+  if (isSandboxDb()) return console.log(`✉️ [SANDBOX_DB] bỏ qua gửi mail tới ${email}`);
   try {
     const { data, error } = await resend.emails.send({
       from: "Task Management <support@mail.task-api.online>",
@@ -60,6 +63,7 @@ export const sendApproveAccountEmail = async (email: string, name: string) => {
 };
 
 export const sendRejectAccountEmail = async (email: string, name: string) => {
+  if (isSandboxDb()) return console.log(`✉️ [SANDBOX_DB] bỏ qua gửi mail tới ${email}`);
   try {
     const { data, error } = await resend.emails.send({
       from: "Task Management <support@mail.task-api.online>",

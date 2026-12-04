@@ -26,6 +26,8 @@ export interface ITaskAssignment {
 }
 
 export interface ITask extends Document {
+  /** Dữ liệu của tài khoản dev/test (xem testScope.plugin) */
+  isTest?: boolean;
   title: string;
   description?: string;
 

@@ -5,6 +5,7 @@ import { ProfessionalCase } from "../models/professionalCase.model";
 import { Task } from "../models/task.model";
 import { Types } from "mongoose";
 import { Notification } from "../models/notification.model";
+import { userScopeFilter } from "../utils/requestContext";
 
 export const updateProfileService = async (
   userId: string,
@@ -58,8 +59,10 @@ export const getProfileService = async (userId: string) => {
 };
 
 export const getActiveUsersService = async () => {
+  // dev chỉ thấy tài khoản dev (giao việc trong vùng test); người thật không thấy tài khoản dev
   const users = await User.find({
     status: "approved",
+    ...userScopeFilter(),
   })
     .select(
       "-password -otp -otpExpiredAt -resetPasswordOtp -resetPasswordOtpExpiredAt",
@@ -331,7 +334,10 @@ export const getFullStatisticsAggregate = async (
   // =====================
   // 🔗 MERGE
   // =====================
-  const users = await User.find({ status: { $ne: "disabled" } }).select("_id name role avatar").lean();
+  // Tài khoản dev/test không nằm trong thống kê thật (và ngược lại)
+  const users = await User.find({ status: { $ne: "disabled" }, ...userScopeFilter() })
+    .select("_id name role avatar")
+    .lean();
 
   const caseMap = new Map(
     caseStats.filter((c) => c._id).map((c) => [c._id.toString(), c]),
@@ -566,7 +572,8 @@ export const getDashboardData = async (userId: string, role: string) => {
   const endOfDay = new Date();
   endOfDay.setHours(23, 59, 59, 999);
 
-  const isAdmin = role === "admin";
+  // dev = góc nhìn admin trong vùng test (Task / Notification đã lọc theo vùng)
+  const isAdmin = role === "admin" || role === "dev";
 
   // =====================
   // 👤 USER

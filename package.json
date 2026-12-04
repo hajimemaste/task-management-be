@@ -5,7 +5,10 @@
   "scripts": {
     "dev": "ts-node-dev --respawn --require tsconfig-paths/register src/index.ts",
     "build": "tsc",
-    "start": "node dist/index.js"
+    "start": "node dist/index.js",
+    "setup:dev-account": "ts-node --transpile-only src/scripts/setupDevAccount.ts",
+    "seed:test-data": "ts-node --transpile-only src/scripts/seedTestData.ts",
+    "sandbox:clone": "ts-node --transpile-only src/scripts/cloneToSandboxDb.ts"
   },
   "keywords": [],
   "author": "",

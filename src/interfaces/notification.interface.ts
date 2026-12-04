@@ -19,6 +19,8 @@ export type NotificationType =
   | "TASK_UPDATED";
 
 export interface INotification extends Document {
+  /** Dữ liệu của tài khoản dev/test (xem testScope.plugin) */
+  isTest?: boolean;
   userId: ObjectId;
 
   title: string;

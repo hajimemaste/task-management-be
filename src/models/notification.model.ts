@@ -1,4 +1,5 @@
 import mongoose, { Schema } from "mongoose";
+import { testScopePlugin } from "../plugins/testScope.plugin";
 import { INotification } from "../interfaces/notification.interface";
 
 const NotificationSchema = new Schema<INotification>(
@@ -59,6 +60,9 @@ const NotificationSchema = new Schema<INotification>(
     timestamps: true,
   },
 );
+
+// 🔥 Tách dữ liệu tài khoản dev/test
+NotificationSchema.plugin(testScopePlugin);
 
 export const Notification = mongoose.model<INotification>(
   "Notification",

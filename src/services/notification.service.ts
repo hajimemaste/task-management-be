@@ -3,7 +3,19 @@ import { Notification } from "../models/notification.model";
 import { User } from "../models/user.model";
 import { NotificationType } from "interfaces/notification.interface";
 import { emitToUsers } from "../helpers/socket.helper";
-import { Types } from "mongoose";
+import { DEV_ROLE, getScope, isSandboxDb } from "../utils/requestContext";
+
+/**
+ * Thông báo thuộc vùng test khi request đến từ tài khoản dev, hoặc (cron / không có ngữ cảnh)
+ * khi người nhận là tài khoản dev → chỉ gửi cho tài khoản dev, không bao giờ tới người thật.
+ */
+const resolveTestScope = async (userIds: string[]) => {
+  if (isSandboxDb()) return false; // database bản sao: không tách vùng
+  const scope = getScope();
+  if (scope) return scope === "test";
+  if (!userIds.length) return false;
+  return !!(await User.exists({ _id: { $in: userIds }, role: DEV_ROLE }));
+};
 // =======================
 // TYPES
 // =======================
@@ -61,6 +73,8 @@ const sendPushToTokens = async ({
   data: Record<string, string>;
 }) => {
   if (!tokens.length) return;
+  // Database bản sao chứa người dùng thật → tuyệt đối không bắn push tới điện thoại thật
+  if (isSandboxDb()) return;
 
   const batches = chunkArray(tokens, 500);
 
@@ -134,7 +148,9 @@ export const sendNotification = async ({
   type,
   data = {},
 }: SendNotificationPayload) => {
-  const user = await User.findById(userId);
+  const isTest = await resolveTestScope([userId]);
+  // Chặn chéo vùng: thông báo test chỉ tới tài khoản dev, thông báo thật không tới tài khoản dev
+  const user = await User.findOne({ _id: userId, role: isTest ? DEV_ROLE : { $ne: DEV_ROLE } });
   if (!user) return;
 
   // lưu DB
@@ -144,6 +160,7 @@ export const sendNotification = async ({
     body,
     type,
     data,
+    isTest,
   });
 
   await sendPushToTokens({
@@ -168,7 +185,10 @@ export const sendNotificationToMany = async ({
   // =======================
   // 🔥 0. LẤY ADMIN
   // =======================
-  const admins = await User.find({ role: "admin" }).select("_id");
+  const isTest = await resolveTestScope(userIds.map(String));
+
+  // Người quản lý nhận kèm: admin thật, hoặc tài khoản dev khi ở vùng test
+  const admins = await User.find({ role: isTest ? DEV_ROLE : "admin" }).select("_id");
 
   const adminIds = admins.map((a) => a._id.toString());
 
@@ -177,7 +197,11 @@ export const sendNotificationToMany = async ({
     new Set([...userIds.map(String), ...adminIds]),
   );
 
-  const users = await User.find({ _id: { $in: finalUserIds } });
+  // Chặn chéo vùng: thông báo test chỉ tới tài khoản dev, thông báo thật không tới tài khoản dev
+  const users = await User.find({
+    _id: { $in: finalUserIds },
+    role: isTest ? DEV_ROLE : { $ne: DEV_ROLE },
+  });
   if (!users.length) return;
 
   // =======================
@@ -190,10 +214,11 @@ export const sendNotificationToMany = async ({
       body,
       type,
       data,
+      isTest,
     })),
   );
 
-  const userIdStrings = finalUserIds;
+  const userIdStrings = users.map((u) => u._id.toString());
 
   // =======================
   // 🔥 2. REALTIME - LIST
@@ -209,9 +234,10 @@ export const sendNotificationToMany = async ({
     {
       $match: {
         userId: {
-          $in: finalUserIds.map((id) => new Types.ObjectId(id)),
+          $in: users.map((u) => u._id),
         },
         isRead: false,
+        isTest: isTest ? true : { $ne: true },
       },
     },
     {
@@ -273,6 +299,7 @@ export const testPushNotification = async ({ userId }: { userId: string }) => {
     return;
   }
 
+  if (isSandboxDb()) return;
   const tokens = user.fcmTokens;
 
   try {

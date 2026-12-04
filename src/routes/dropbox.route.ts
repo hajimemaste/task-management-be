@@ -9,7 +9,7 @@ import {
   createFolder,
   getListAll,
 } from "../controllers/dropbox.controller";
-import { authMiddleware } from "../middlewares/auth.middleware";
+import { authMiddleware, restoreScope } from "../middlewares/auth.middleware";
 
 const router = Router();
 
@@ -37,6 +37,7 @@ router.post(
   "/upload/single",
   authMiddleware,
   upload.single("file"),
+  restoreScope,
   uploadSingle,
 );
 
@@ -45,6 +46,7 @@ router.post(
   "/upload/multiple",
   authMiddleware,
   upload.array("files", 10),
+  restoreScope,
   uploadMulti,
 );
 

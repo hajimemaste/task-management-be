@@ -482,7 +482,8 @@ export const getTaskDetail = async ({
     throw new ApiError(404, "User không tồn tại");
   }
 
-  const isAdmin = user.role === "admin";
+  // dev = quyền admin trong vùng test (task đã được lọc theo vùng bởi testScope.plugin)
+  const isAdmin = user.role === "admin" || user.role === "dev";
 
   const isAssigned = task.assignments.some((a) => getId(a.userId) === userId);
 

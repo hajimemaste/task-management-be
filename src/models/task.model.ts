@@ -1,4 +1,5 @@
 import mongoose, { Schema } from "mongoose";
+import { testScopePlugin } from "../plugins/testScope.plugin";
 import { ITask } from "../interfaces/task.interface";
 
 // =======================
@@ -93,6 +94,9 @@ const TaskSchema = new Schema<ITask>(
 // =======================
 // 🔥 Index
 // =======================
+
+// 🔥 Tách dữ liệu tài khoản dev/test
+TaskSchema.plugin(testScopePlugin);
 
 TaskSchema.index({ deadline: 1 });
 TaskSchema.index({ "assignments.userId": 1 });

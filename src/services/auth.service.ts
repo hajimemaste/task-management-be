@@ -1,4 +1,5 @@
 import bcrypt from "bcrypt";
+import { DEV_ROLE, isTestScope } from "../utils/requestContext";
 import jwt from "jsonwebtoken";
 import { User } from "../models/user.model";
 import { ApiError } from "../utils/ApiError";
@@ -357,12 +358,28 @@ export const resendOTPService = async (email: string) => {
 };
 
 // ========================= ADMIN =========================
+
+/**
+ * Tài khoản dev/test: admin nhìn thấy nhưng không quản lý được;
+ * tài khoản dev cũng không được quản lý tài khoản thật.
+ */
+const assertManageable = (user: { role?: string }) => {
+  if (user.role === DEV_ROLE) {
+    throw new ApiError(403, "Tài khoản dev/test không thể quản lý");
+  }
+  if (isTestScope()) {
+    throw new ApiError(403, "Tài khoản dev/test không quản lý được tài khoản thật");
+  }
+};
+
 export const approveUserService = async (userId: string, adminId: string) => {
   const user = await User.findById(userId);
 
   if (!user) {
     throw new ApiError(404, "User không tồn tại");
   }
+
+  assertManageable(user);
 
   // ❌ chưa verify mail thì không cho duyệt
   if (!user.isEmailVerified) {
@@ -406,6 +423,8 @@ export const disableUserService = async (userId: string, adminId: string) => {
     throw new ApiError(404, "User không tồn tại");
   }
 
+  assertManageable(user);
+
   if (user.status === "disabled") {
     throw new ApiError(400, "User đã bị vô hiệu hoá");
   }
@@ -428,6 +447,8 @@ export const enableUserService = async (userId: string) => {
     throw new ApiError(404, "User không tồn tại");
   }
 
+  assertManageable(user);
+
   if (user.status !== "disabled") {
     throw new ApiError(400, "User không ở trạng thái bị khoá");
   }
@@ -447,6 +468,8 @@ export const rejectUserService = async (userId: string, adminId: string) => {
   if (!user) {
     throw new ApiError(404, "User không tồn tại");
   }
+
+  assertManageable(user);
 
   if (user.status === "rejected") {
     throw new ApiError(400, "User đã bị từ chối trước đó");
@@ -473,8 +496,9 @@ export const rejectUserService = async (userId: string, adminId: string) => {
 export const getUsersByStatusService = async (
   status?: "pending" | "approved" | "rejected" | "disabled",
 ) => {
+  // Admin thật thấy cả tài khoản dev (chỉ xem); tài khoản dev chỉ thấy tài khoản dev
   const filter: any = {
-    role: { $ne: "admin" },
+    role: isTestScope() ? DEV_ROLE : { $ne: "admin" },
     isEmailVerified: true,
     status: { $ne: "disabled" },
   };

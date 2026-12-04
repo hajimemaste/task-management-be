@@ -1,4 +1,5 @@
 import mongoose, { Schema } from "mongoose";
+import { testScopePlugin } from "../plugins/testScope.plugin";
 import { IAutopsyCase } from "../interfaces/autopsyCase.interface";
 
 // =======================
@@ -103,7 +104,9 @@ const AutopsyCaseSchema = new Schema<IAutopsyCase>(
 // 🔥 Unique 1 tháng
 // =======================
 
-AutopsyCaseSchema.index({ caseMonth: 1, caseYear: 1 }, { unique: true });
+// 🔥 Tách dữ liệu tài khoản dev/test: mỗi tháng có 1 hồ sơ thật + 1 hồ sơ test
+AutopsyCaseSchema.plugin(testScopePlugin);
+AutopsyCaseSchema.index({ caseMonth: 1, caseYear: 1, isTest: 1 }, { unique: true });
 
 export const AutopsyCase = mongoose.model<IAutopsyCase>(
   "AutopsyCase",

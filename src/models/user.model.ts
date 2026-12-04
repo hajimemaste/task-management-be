@@ -72,7 +72,8 @@ const userSchema = new Schema<IUser>(
 
     role: {
       type: String,
-      enum: ["user", "admin"],
+      // "dev": tài khoản dev/test — quyền admin nhưng chỉ trên dữ liệu test
+      enum: ["user", "admin", "dev"],
       default: "user",
     },
 

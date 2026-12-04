@@ -1,4 +1,5 @@
 import mongoose, { Schema } from "mongoose";
+import { testScopePlugin } from "../plugins/testScope.plugin";
 import { IProfessionalCase } from "../interfaces/professionalCase.interface";
 
 const CaseItemSchema = new Schema(
@@ -104,7 +105,9 @@ const ProfessionalCaseSchema = new Schema<IProfessionalCase>(
   },
 );
 
-ProfessionalCaseSchema.index({ caseMonth: 1, caseYear: 1 }, { unique: true });
+// 🔥 Tách dữ liệu tài khoản dev/test: mỗi tháng có 1 hồ sơ thật + 1 hồ sơ test
+ProfessionalCaseSchema.plugin(testScopePlugin);
+ProfessionalCaseSchema.index({ caseMonth: 1, caseYear: 1, isTest: 1 }, { unique: true });
 
 export const ProfessionalCase = mongoose.model<IProfessionalCase>(
   "ProfessionalCase",

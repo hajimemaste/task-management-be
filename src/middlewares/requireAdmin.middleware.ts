@@ -6,7 +6,9 @@ export const requireAdmin = (
   res: Response,
   next: NextFunction,
 ) => {
-  if ((req as any).user.role !== "admin") {
+  // Tài khoản dev có quyền admin, nhưng dữ liệu đã bị giới hạn trong vùng test (authMiddleware)
+  const role = (req as any).user?.role;
+  if (role !== "admin" && role !== "dev") {
     throw new ApiError(403, "Không có quyền truy cập");
   }
 

@@ -1,6 +1,9 @@
 import { DropboxError } from "../utils/dropboxError";
 import { TreeNode } from "../interfaces/dropbox.interface";
 import fetch from "node-fetch";
+import { isTestScope, scopeDropboxPath, TEST_DROPBOX_ROOT, isSandboxDb } from "../utils/requestContext";
+
+// 🔥 Tài khoản dev/test: mọi đường dẫn bị đưa vào thư mục /dev-test (xem requestContext)
 
 const API_UPLOAD = "https://content.dropboxapi.com/2/files/upload";
 const API_SHARE =
@@ -32,6 +35,7 @@ const getFolderByMime = (mimetype: string) => {
 
 // 🔥 tạo folder
 export const createFolderService = async (path: string) => {
+  path = scopeDropboxPath(path);
   const res = await fetchWithRetry(API_CREATE_FOLDER, {
     method: "POST",
     headers: await getHeaders(),
@@ -67,6 +71,7 @@ export const ensureFolder = async (path: string) => {
 
 // 📤 Upload 1 file
 export const uploadFile = async (buffer: Buffer, path: string) => {
+  path = scopeDropboxPath(path);
   // 🔥 đảm bảo folder tồn tại
   const folderPath = path.substring(0, path.lastIndexOf("/"));
   await ensureFolder(folderPath);
@@ -152,6 +157,9 @@ export const uploadMultiple = async (
 
 // 📥 List file
 export const listFiles = async (folder: string) => {
+  folder = scopeDropboxPath(folder);
+  // Thư mục test có thể chưa tồn tại ở lần đầu mở
+  if (isTestScope() || isSandboxDb()) await ensureFolder(TEST_DROPBOX_ROOT);
   const res = await fetchWithRetry(API_LIST, {
     method: "POST",
     headers: await getHeaders(),
@@ -163,6 +171,7 @@ export const listFiles = async (folder: string) => {
 
 // ❌ Delete
 export const deleteFile = async (path: string) => {
+  path = scopeDropboxPath(path);
   await fetchWithRetry(API_DELETE, {
     method: "POST",
     headers: await getHeaders(),
@@ -172,6 +181,8 @@ export const deleteFile = async (path: string) => {
 
 // ✏️ Rename / Move
 export const renameFile = async (from: string, to: string) => {
+  from = scopeDropboxPath(from);
+  to = scopeDropboxPath(to);
   await fetchWithRetry(API_MOVE, {
     method: "POST",
     headers: await getHeaders(),
@@ -232,6 +243,7 @@ const normalizeDropboxUrl = (url: string) => {
 
 export const listAll = async (path: string) => {
   if (!path) return [];
+  path = scopeDropboxPath(path);
 
   let entries: any[] = [];
 
@@ -332,6 +344,7 @@ export const listAll = async (path: string) => {
 
 export const deleteFolder = async (path: string) => {
   if (!path) return;
+  path = scopeDropboxPath(path);
 
   const safePath = path.startsWith("/") ? path : `/${path}`;
 
@@ -357,6 +370,8 @@ export const deleteFolder = async (path: string) => {
 
 export const renameFolderService = async (fromPath: string, toPath: string) => {
   if (!fromPath || !toPath) return;
+  fromPath = scopeDropboxPath(fromPath);
+  toPath = scopeDropboxPath(toPath);
 
   // 👉 normalize path
   const from = fromPath.startsWith("/") ? fromPath : `/${fromPath}`;

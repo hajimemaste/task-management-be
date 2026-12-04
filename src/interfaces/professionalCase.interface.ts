@@ -69,6 +69,8 @@ export interface ICaseItem {
 }
 
 export interface IProfessionalCase extends Document {
+  /** Dữ liệu của tài khoản dev/test (xem testScope.plugin) */
+  isTest?: boolean;
   caseMonth: number;
   caseYear: number;
   caseCode: string;
