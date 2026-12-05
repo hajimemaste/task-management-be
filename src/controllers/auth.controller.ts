@@ -119,7 +119,7 @@ export const approveUserController = async (
     const id = req.params.id as string;
     const adminId = req.user!.id.toString();
 
-    const result = await authService.approveUserService(id, adminId);
+    const result = await authService.approveUserService(id, adminId, req.user!.email);
 
     res.status(200).json(result);
   } catch (error) {
@@ -136,7 +136,7 @@ export const disableUserController = async (
     const id = req.params.id as string;
     const adminId = req.user!.id.toString();
 
-    const result = await authService.disableUserService(id, adminId);
+    const result = await authService.disableUserService(id, adminId, req.user!.email);
 
     res.status(200).json(result);
   } catch (error) {
@@ -152,7 +152,7 @@ export const enableUserController = async (
   try {
     const id = req.params.id as string;
 
-    const result = await authService.enableUserService(id);
+    const result = await authService.enableUserService(id, req.user!.email);
 
     res.status(200).json(result);
   } catch (error) {
@@ -169,8 +169,22 @@ export const rejectUserController = async (
     const id = req.params.id as string;
     const adminId = req.user!.id.toString();
 
-    const result = await authService.rejectUserService(id, adminId);
+    const result = await authService.rejectUserService(id, adminId, req.user!.email);
 
+    res.status(200).json(result);
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const changeUserRoleController = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) => {
+  try {
+    const id = req.params.id as string;
+    const result = await authService.changeUserRoleService(id, req.body?.role, req.user!.id.toString());
     res.status(200).json(result);
   } catch (error) {
     next(error);
@@ -189,7 +203,7 @@ export const getUsersByStatusController = async (
   try {
     const { status } = req.query;
 
-    const users = await authService.getUsersByStatusService(status);
+    const users = await authService.getUsersByStatusService(status, { id: req.user!.id.toString(), email: req.user!.email });
 
     res.status(200).json({
       message: "Lấy danh sách user thành công",

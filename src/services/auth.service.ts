@@ -5,6 +5,8 @@ import { User } from "../models/user.model";
 import { ApiError } from "../utils/ApiError";
 import admin from "../configs/firebase.config";
 import { generateOTP } from "../utils/otp.util";
+import { isMasterEmail } from "../utils/master";
+import { invalidateAccountCache } from "../middlewares/auth.middleware";
 import {
   sendApproveAccountEmail,
   sendOTPEmail,
@@ -363,23 +365,30 @@ export const resendOTPService = async (email: string) => {
  * Tài khoản dev/test: admin nhìn thấy nhưng không quản lý được;
  * tài khoản dev cũng không được quản lý tài khoản thật.
  */
-const assertManageable = (user: { role?: string }) => {
+const assertManageable = (user: { role?: string; email?: string }, actorEmail?: string) => {
   if (user.role === DEV_ROLE) {
     throw new ApiError(403, "Tài khoản dev/test không thể quản lý");
   }
   if (isTestScope()) {
     throw new ApiError(403, "Tài khoản dev/test không quản lý được tài khoản thật");
   }
+  // Tài khoản master không ai quản lý được; tài khoản admin chỉ master quản lý
+  if (isMasterEmail(user.email)) {
+    throw new ApiError(403, "Không thể thao tác trên tài khoản master");
+  }
+  if (user.role === "admin" && !isMasterEmail(actorEmail)) {
+    throw new ApiError(403, "Chỉ tài khoản master mới quản lý được tài khoản admin");
+  }
 };
 
-export const approveUserService = async (userId: string, adminId: string) => {
+export const approveUserService = async (userId: string, adminId: string, actorEmail?: string) => {
   const user = await User.findById(userId);
 
   if (!user) {
     throw new ApiError(404, "User không tồn tại");
   }
 
-  assertManageable(user);
+  assertManageable(user, actorEmail);
 
   // ❌ chưa verify mail thì không cho duyệt
   if (!user.isEmailVerified) {
@@ -412,7 +421,7 @@ export const approveUserService = async (userId: string, adminId: string) => {
   };
 };
 
-export const disableUserService = async (userId: string, adminId: string) => {
+export const disableUserService = async (userId: string, adminId: string, actorEmail?: string) => {
   if (userId === adminId) {
     throw new ApiError(404, "Không thể vô hiệu hoá chính mình");
   }
@@ -423,7 +432,7 @@ export const disableUserService = async (userId: string, adminId: string) => {
     throw new ApiError(404, "User không tồn tại");
   }
 
-  assertManageable(user);
+  assertManageable(user, actorEmail);
 
   if (user.status === "disabled") {
     throw new ApiError(400, "User đã bị vô hiệu hoá");
@@ -434,20 +443,21 @@ export const disableUserService = async (userId: string, adminId: string) => {
   user.approvedAt = new Date();
 
   await user.save();
+  invalidateAccountCache(userId);
 
   return {
     message: "Đã vô hiệu hoá tài khoản",
   };
 };
 
-export const enableUserService = async (userId: string) => {
+export const enableUserService = async (userId: string, actorEmail?: string) => {
   const user = await User.findById(userId);
 
   if (!user) {
     throw new ApiError(404, "User không tồn tại");
   }
 
-  assertManageable(user);
+  assertManageable(user, actorEmail);
 
   if (user.status !== "disabled") {
     throw new ApiError(400, "User không ở trạng thái bị khoá");
@@ -462,14 +472,14 @@ export const enableUserService = async (userId: string) => {
   };
 };
 
-export const rejectUserService = async (userId: string, adminId: string) => {
+export const rejectUserService = async (userId: string, adminId: string, actorEmail?: string) => {
   const user = await User.findById(userId);
 
   if (!user) {
     throw new ApiError(404, "User không tồn tại");
   }
 
-  assertManageable(user);
+  assertManageable(user, actorEmail);
 
   if (user.status === "rejected") {
     throw new ApiError(400, "User đã bị từ chối trước đó");
@@ -487,6 +497,7 @@ export const rejectUserService = async (userId: string, adminId: string) => {
 
   // xoá user trong database
   await User.findByIdAndDelete(userId);
+  invalidateAccountCache(userId);
 
   return {
     message: "Đã từ chối và xoá tài khoản",
@@ -495,10 +506,13 @@ export const rejectUserService = async (userId: string, adminId: string) => {
 
 export const getUsersByStatusService = async (
   status?: "pending" | "approved" | "rejected" | "disabled",
+  actor?: { id: string; email: string },
 ) => {
-  // Admin thật thấy cả tài khoản dev (chỉ xem); tài khoản dev chỉ thấy tài khoản dev
+  // Admin thật thấy cả tài khoản dev (chỉ xem); tài khoản dev chỉ thấy tài khoản dev.
+  // Master thấy thêm các tài khoản admin khác (để phân quyền), trừ chính mình.
+  const master = !isTestScope() && isMasterEmail(actor?.email);
   const filter: any = {
-    role: isTestScope() ? DEV_ROLE : { $ne: "admin" },
+    ...(master ? { _id: { $ne: actor!.id } } : { role: isTestScope() ? DEV_ROLE : { $ne: "admin" } }),
     isEmailVerified: true,
     status: { $ne: "disabled" },
   };
@@ -515,6 +529,42 @@ export const getUsersByStatusService = async (
     .lean();
 
   return users;
+};
+
+// ========================= PHÂN QUYỀN (MASTER) =========================
+
+export const changeUserRoleService = async (userId: string, role: unknown, actorId: string) => {
+  if (role !== "admin" && role !== "user") {
+    throw new ApiError(400, "Quyền không hợp lệ (chỉ admin hoặc user)");
+  }
+  if (userId === actorId) {
+    throw new ApiError(400, "Không thể tự đổi quyền của chính mình");
+  }
+
+  const user = await User.findById(userId);
+  if (!user) {
+    throw new ApiError(404, "User không tồn tại");
+  }
+  if (user.role === DEV_ROLE) {
+    throw new ApiError(403, "Tài khoản dev/test không thể phân quyền");
+  }
+  if (isMasterEmail(user.email)) {
+    throw new ApiError(403, "Không thể đổi quyền tài khoản master");
+  }
+  if (user.status !== "approved") {
+    throw new ApiError(400, "Chỉ phân quyền cho tài khoản đang hoạt động");
+  }
+  if (user.role === role) {
+    throw new ApiError(400, role === "admin" ? "Tài khoản đã là admin" : "Tài khoản đã là user");
+  }
+
+  user.role = role;
+  await user.save();
+  invalidateAccountCache(userId);
+
+  return {
+    message: role === "admin" ? `Đã cấp quyền admin cho ${user.name}` : `Đã chuyển ${user.name} về quyền user`,
+  };
 };
 
 // ========================= FORGOT PASSWORD =========================

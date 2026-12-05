@@ -6,6 +6,7 @@ import { Task } from "../models/task.model";
 import { Types } from "mongoose";
 import { Notification } from "../models/notification.model";
 import { userScopeFilter } from "../utils/requestContext";
+import { isMasterEmail } from "../utils/master";
 
 export const updateProfileService = async (
   userId: string,
@@ -55,7 +56,8 @@ export const getProfileService = async (userId: string) => {
     throw new Error("User not found");
   }
 
-  return user;
+  // isMaster: web dùng để hiện chức năng phân quyền
+  return { ...user, isMaster: user.role === "admin" && isMasterEmail(user.email) };
 };
 
 export const getActiveUsersService = async () => {

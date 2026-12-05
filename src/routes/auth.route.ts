@@ -2,6 +2,7 @@ import { Router } from "express";
 import * as authController from "../controllers/auth.controller";
 import { authMiddleware } from "../middlewares/auth.middleware";
 import { requireAdmin } from "../middlewares/requireAdmin.middleware";
+import { requireMaster } from "../middlewares/requireMaster.middleware";
 
 const router = Router();
 
@@ -95,6 +96,14 @@ router.patch(
   authMiddleware,
   requireAdmin,
   authController.rejectUserController,
+);
+
+// 🛡️ Phân quyền admin / user (chỉ tài khoản master)
+router.patch(
+  "/admin/users/:id/role",
+  authMiddleware,
+  requireMaster,
+  authController.changeUserRoleController,
 );
 
 export default router;
