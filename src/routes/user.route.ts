@@ -32,6 +32,8 @@ router.get(
 router.post("/fcm-token", authMiddleware, userController.saveFCMToken);
 router.delete("/fcm-token", authMiddleware, userController.removeFCMToken);
 
+router.get("/statistics/period", authMiddleware, userController.getStatisticsPeriodController);
+
 router.get(
   "/statistics",
   authMiddleware,
@@ -52,5 +54,6 @@ router.get(
 
 // routes/dashboard.route.ts
 router.get("/dashboard", authMiddleware, userController.getDashboardController);
+router.get("/dashboard/bundle", authMiddleware, userController.getDashboardBundleController);
 
 export default router;

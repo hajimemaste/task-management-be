@@ -192,7 +192,7 @@ export const changeUserRoleController = async (
 };
 
 interface GetUsersQuery {
-  status?: "pending" | "approved" | "rejected" | "disabled";
+  status?: "pending" | "approved" | "rejected" | "disabled" | "all";
 }
 
 export const getUsersByStatusController = async (

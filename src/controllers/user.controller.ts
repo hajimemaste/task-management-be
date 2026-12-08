@@ -7,9 +7,14 @@ import {
   saveFCMTokenService,
   removeFCMTokenService,
   getFullStatisticsAggregate,
+  getStatisticsPeriod,
   getDashboardData,
   getMyStatisticsAggregate,
 } from "../services/user.service";
+import * as taskService from "../services/task.service";
+import * as professionalService from "../services/professionalCase.service";
+import * as autopsyService from "../services/autopsyCase.service";
+import { getUsersByStatusService } from "../services/auth.service";
 
 /**
  * ✏️ Cập nhật profile
@@ -138,6 +143,51 @@ export const getFullStatisticsController = async (
       success: false,
       message: err.message || "Get statistics failed",
     });
+  }
+};
+
+/** Thống kê nhiều kỳ trong 1 lần gọi: ?mode=months&from=YYYY-MM&to=YYYY-MM | ?mode=range&from=YYYY-MM-DD&to=YYYY-MM-DD */
+export const getStatisticsPeriodController = async (req: Request, res: Response) => {
+  try {
+    const { mode, from, to } = req.query;
+    const data = await getStatisticsPeriod(String(mode || ""), String(from || ""), String(to || ""));
+    res.status(200).json({ success: true, ...data });
+  } catch (err: any) {
+    console.error("❌ Get statistics period error:", err);
+    res.status(err.status || 500).json({ success: false, message: err.message || "Get statistics failed" });
+  }
+};
+
+/**
+ * Trang Tổng quan: gộp 6 API thành 1 lần gọi (server chạy song song).
+ * Web tách kết quả vào cache của từng API cũ → các trang khác dùng lại, không gọi lại.
+ * ?month&year&scope=admin|mine (scope=admin chỉ có tác dụng với admin/dev)
+ */
+export const getDashboardBundleController = async (req: Request, res: Response) => {
+  try {
+    const userId = req.user!.id.toString();
+    const role = req.user!.role.toString();
+    const now = new Date();
+    const month = Number(req.query.month) || now.getMonth() + 1;
+    const year = Number(req.query.year) || now.getFullYear();
+    const asAdmin = (role === "admin" || role === "dev") && req.query.scope !== "mine";
+
+    const [dashboard, statistics, tasks, professional, autopsy, pendingUsers] = await Promise.all([
+      getDashboardData(userId, role),
+      getFullStatisticsAggregate(month, year),
+      asAdmin ? taskService.getAllTasks(month, year) : taskService.getMyTasks(userId, month, year),
+      professionalService.filterCaseItems({ month, year }),
+      autopsyService.filterCaseItems({ month, year }),
+      asAdmin ? getUsersByStatusService("pending", { id: userId, email: req.user!.email }) : Promise.resolve(null),
+    ]);
+
+    res.status(200).json({
+      success: true,
+      data: { month, year, dashboard, statistics: { success: true, ...statistics }, tasks, professional, autopsy, pendingUsers },
+    });
+  } catch (err: any) {
+    console.error("❌ Dashboard bundle error:", err);
+    res.status(err.status || 500).json({ success: false, message: err.message || "Dashboard failed" });
   }
 };
 

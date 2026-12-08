@@ -505,7 +505,7 @@ export const rejectUserService = async (userId: string, adminId: string, actorEm
 };
 
 export const getUsersByStatusService = async (
-  status?: "pending" | "approved" | "rejected" | "disabled",
+  status?: "pending" | "approved" | "rejected" | "disabled" | "all",
   actor?: { id: string; email: string },
 ) => {
   // Admin thật thấy cả tài khoản dev (chỉ xem); tài khoản dev chỉ thấy tài khoản dev.
@@ -517,9 +517,9 @@ export const getUsersByStatusService = async (
     status: { $ne: "disabled" },
   };
 
-  if (status) {
-    filter.status = status;
-  }
+  // "all": mọi trạng thái kể cả đã khoá (trang Quản lý tài khoản — 1 lần gọi thay cho 2)
+  if (status === "all") delete filter.status;
+  else if (status) filter.status = status;
 
   const users = await User.find(filter)
     .select(

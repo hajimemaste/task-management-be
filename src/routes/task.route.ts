@@ -10,6 +10,7 @@ const router = express.Router();
 // =======================
 
 router.get("/filter", authMiddleware, taskController.filterTasks);
+router.get("/attachment-titles", authMiddleware, taskController.getAttachmentTitles);
 
 // =======================
 // 🔹 USER

@@ -161,7 +161,7 @@ export const getAllTasks = async (req: Request, res: Response) => {
 // =======================
 
 export const filterTasks = async (req: Request, res: Response) => {
-  const { status, category, userId, fromDate, toDate, module } = req.query;
+  const { status, category, userId, fromDate, toDate, module, includeOpen } = req.query;
 
   const data = await taskService.filterTasks({
     status: status as string,
@@ -171,8 +171,14 @@ export const filterTasks = async (req: Request, res: Response) => {
     fromDate: typeof fromDate === "string" && fromDate ? fromDate : undefined,
     toDate: typeof toDate === "string" && toDate ? toDate : undefined,
     module: taskService.parseModule(module),
+    includeOpen: includeOpen === "true",
   });
 
+  res.json({ success: true, data });
+};
+
+export const getAttachmentTitles = async (req: Request, res: Response) => {
+  const data = await taskService.getAttachmentTitles();
   res.json({ success: true, data });
 };
 

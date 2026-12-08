@@ -513,6 +513,7 @@ export const filterTasks = async ({
   fromDate,
   toDate,
   module,
+  includeOpen,
 }: any) => {
   const query: any = { ...moduleMatch(module) };
 
@@ -524,20 +525,31 @@ export const filterTasks = async ({
   }
 
   if (fromDate || toDate) {
-    query.deadline = {};
+    const deadline: any = {};
 
     if (fromDate) {
       const [y, m, d] = fromDate.split("-").map(Number);
-      query.deadline.$gte = new Date(y, m - 1, d, 0, 0, 0, 0);
+      deadline.$gte = new Date(y, m - 1, d, 0, 0, 0, 0);
     }
 
     if (toDate) {
       const [y, m, d] = toDate.split("-").map(Number);
-      query.deadline.$lte = new Date(y, m - 1, d, 23, 59, 59, 999);
+      deadline.$lte = new Date(y, m - 1, d, 23, 59, 59, 999);
     }
+
+    // includeOpen: thêm mọi việc CHƯA XONG ngoài khoảng ngày (màn "Cả năm" chỉ cần 1 lần gọi)
+    if (includeOpen && !status) query.$or = [{ deadline }, { status: { $in: ["ACTIVE", "OVERDUE", "PENDING_APPROVAL"] } }];
+    else query.deadline = deadline;
   }
 
   return Task.find(query).sort({ deadline: 1 });
+};
+
+/** Tên nhiệm vụ theo thư mục đính kèm (trang Tệp đính kèm) — chỉ 2 trường, nhẹ hơn tải toàn bộ nhiệm vụ */
+export const getAttachmentTitles = async () => {
+  return Task.find({ attachments: { $nin: [null, ""] } })
+    .select("title attachments")
+    .lean();
 };
 
 // =======================

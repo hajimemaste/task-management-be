@@ -136,31 +136,37 @@ export const removeFCMTokenService = async (userId: string, token: string) => {
 
 // Thông kê
 
-export const getFullStatisticsAggregate = async (
-  month?: number,
-  year?: number,
-) => {
+/** Tài khoản đưa vào thống kê (dev/test không nằm trong thống kê thật và ngược lại) */
+const loadStatUsers = () =>
+  User.find({ status: { $ne: "disabled" }, ...userScopeFilter() })
+    .select("_id name role avatar email")
+    .lean();
+type StatUsers = Awaited<ReturnType<typeof loadStatUsers>>;
+
+interface StatsScope {
+  /** Lọc hồ sơ tháng (document) */
+  caseMatch: Record<string, unknown>;
+  /** Lọc từng dòng hồ sơ sau khi tách (theo ngày làm) — dùng cho khoảng ngày */
+  itemMatch?: Record<string, unknown>;
+  /** Nhiệm vụ: hạn hoàn thành / ngày hoàn thành trong [start, end) */
+  start: Date;
+  end: Date;
+}
+
+/** Lõi thống kê dùng chung: 1 tháng (theo hồ sơ tháng) hoặc 1 khoảng ngày (theo ngày làm) */
+const statsCore = async ({ caseMatch, itemMatch, start, end }: StatsScope, users: StatUsers) => {
   const today = new Date();
   today.setHours(0, 0, 0, 0);
-
-  const filterMonth = month || today.getMonth() + 1;
-  const filterYear = year || today.getFullYear();
-
-  const start = new Date(filterYear, filterMonth - 1, 1);
-  const end = new Date(filterYear, filterMonth, 1);
+  const itemStage = itemMatch ? [{ $match: itemMatch }] : [];
 
   // =====================
   // 🔴 TOTAL HS (ALL)
   // =====================
   const totalHsAgg = await ProfessionalCase.aggregate([
-    {
-      $match: {
-        caseMonth: filterMonth,
-        caseYear: filterYear,
-      },
-    },
+    { $match: caseMatch },
 
     { $unwind: "$mainContent" },
+    ...itemStage,
 
     {
       $match: {
@@ -187,14 +193,10 @@ export const getFullStatisticsAggregate = async (
   // 🔴 CASE STATS (THEO USER)
   // =====================
   const caseStats = await ProfessionalCase.aggregate([
-    {
-      $match: {
-        caseMonth: filterMonth,
-        caseYear: filterYear,
-      },
-    },
+    { $match: caseMatch },
 
     { $unwind: "$mainContent" },
+    ...itemStage,
     { $unwind: "$mainContent.officers" },
 
     {
@@ -216,14 +218,10 @@ export const getFullStatisticsAggregate = async (
   // 🔴 CASE TRỄ (THEO USER)
   // =====================
   const lateCaseStats = await ProfessionalCase.aggregate([
-    {
-      $match: {
-        caseMonth: filterMonth,
-        caseYear: filterYear,
-      },
-    },
+    { $match: caseMatch },
 
     { $unwind: "$mainContent" },
+    ...itemStage,
     { $unwind: "$mainContent.officers" },
 
     {
@@ -378,9 +376,6 @@ export const getFullStatisticsAggregate = async (
   // 🔗 MERGE
   // =====================
   // Tài khoản dev/test không nằm trong thống kê thật (và ngược lại)
-  const users = await User.find({ status: { $ne: "disabled" }, ...userScopeFilter() })
-    .select("_id name role avatar email")
-    .lean();
 
   const caseMap = new Map(
     caseStats.filter((c) => c._id).map((c) => [c._id.toString(), c]),
@@ -428,6 +423,75 @@ export const getFullStatisticsAggregate = async (
     totalTask,
     result,
   };
+};
+
+const monthScope = (month: number, year: number): StatsScope => ({
+  caseMatch: { caseMonth: month, caseYear: year },
+  start: new Date(year, month - 1, 1),
+  end: new Date(year, month, 1),
+});
+
+export const getFullStatisticsAggregate = async (month?: number, year?: number) => {
+  const now = new Date();
+  const m = month || now.getMonth() + 1;
+  const y = year || now.getFullYear();
+  return statsCore(monthScope(m, y), await loadStatUsers());
+};
+
+const MAX_PERIOD_MONTHS = 24;
+/** Ngày "YYYY-MM-DD" theo giờ Việt Nam → mốc đầu ngày */
+const vnDay = (v: string) => new Date(`${v}T00:00:00+07:00`);
+const addDays = (d: Date, n: number) => new Date(d.getTime() + n * 86_400_000);
+const ym = (y: number, m: number) => `${y}-${String(m).padStart(2, "0")}`;
+
+/**
+ * Thống kê nhiều kỳ trong 1 lần gọi (thay cho gọi /statistics từng tháng):
+ * - mode "months": from/to dạng YYYY-MM → mỗi tháng 1 điểm (cùng quy tắc /statistics)
+ * - mode "range":  from/to dạng YYYY-MM-DD → tổng của khoảng ngày + từng tháng (cắt theo khoảng), tính theo ngày làm
+ */
+export const getStatisticsPeriod = async (mode: string, from: string, to: string) => {
+  const users = await loadStatUsers();
+
+  if (mode === "months") {
+    const [fy, fm] = String(from).split("-").map(Number);
+    const [ty, tm] = String(to).split("-").map(Number);
+    if (!fy || !fm || !ty || !tm) throw Object.assign(new Error("Kỳ thống kê không hợp lệ"), { status: 400 });
+    const months: { y: number; m: number }[] = [];
+    for (let y = fy, m = fm; (y < ty || (y === ty && m <= tm)) && months.length < MAX_PERIOD_MONTHS; m === 12 ? ((m = 1), y++) : m++) {
+      months.push({ y, m });
+    }
+    const points = await Promise.all(
+      months.map(async ({ y, m }) => ({ key: ym(y, m), stats: await statsCore(monthScope(m, y), users) })),
+    );
+    return { points };
+  }
+
+  if (mode === "range") {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || from > to) {
+      throw Object.assign(new Error("Khoảng ngày không hợp lệ"), { status: 400 });
+    }
+    const rangeScope = (a: Date, b: Date): StatsScope => {
+      const byDay = { "mainContent.workDate": { $gte: a, $lt: b } };
+      return { caseMatch: byDay, itemMatch: byDay, start: a, end: b };
+    };
+    const start = vnDay(from);
+    const end = addDays(vnDay(to), 1);
+    const [fy, fm] = from.split("-").map(Number);
+    const [ty, tm] = to.split("-").map(Number);
+    const parts: { key: string; a: Date; b: Date }[] = [];
+    for (let y = fy, m = fm; (y < ty || (y === ty && m <= tm)) && parts.length < MAX_PERIOD_MONTHS; m === 12 ? ((m = 1), y++) : m++) {
+      const ms = vnDay(`${ym(y, m)}-01`);
+      const me = vnDay(m === 12 ? `${y + 1}-01-01` : `${ym(y, m + 1)}-01`);
+      parts.push({ key: ym(y, m), a: ms < start ? start : ms, b: me > end ? end : me });
+    }
+    const [total, ...points] = await Promise.all([
+      statsCore(rangeScope(start, end), users),
+      ...parts.map((p) => statsCore(rangeScope(p.a, p.b), users)),
+    ]);
+    return { total, points: parts.map((p, i) => ({ key: p.key, stats: points[i] })) };
+  }
+
+  throw Object.assign(new Error("mode phải là months hoặc range"), { status: 400 });
 };
 
 export const getMyStatisticsAggregate = async (userId: string) => {

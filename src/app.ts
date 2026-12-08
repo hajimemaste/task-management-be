@@ -1,5 +1,6 @@
 import express, { Request, Response } from "express";
 import cors from "cors";
+import compression from "compression";
 import http from "http";
 import { initSocket } from "./socket";
 
@@ -19,6 +20,8 @@ const app = express();
 const server = http.createServer(app);
 
 app.use(cors(corsOptions));
+// Nén JSON trả về (danh sách hồ sơ, nhiệm vụ… nhiều chữ) — nhẹ hơn ~70-80% khi truyền
+app.use(compression({ threshold: 1024 }));
 // 2mb: tải số liệu CAX cả năm (12 tháng × ~800 ô)
 app.use(express.json({ limit: "2mb" }));
 
