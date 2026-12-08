@@ -8,6 +8,8 @@ export const startProfessionalCaseCron = () => {
     async () => {
       console.log("⏰ Running professional case deadline reminder...");
 
+      try {
+
       const now = new Date();
       const threeDaysLater = new Date(now.getTime() + 3 * 24 * 60 * 60 * 1000);
 
@@ -98,6 +100,9 @@ export const startProfessionalCaseCron = () => {
         if (updated) {
           await caseDoc.save();
         }
+      }
+      } catch (err) {
+        console.error("❌ Professional case cron error:", err);
       }
     },
     {

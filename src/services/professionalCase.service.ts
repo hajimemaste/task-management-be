@@ -1,16 +1,38 @@
 import mongoose, { Types } from "mongoose";
 import { ProfessionalCase } from "../models/professionalCase.model";
 import {
+  CASE_INVOLVEMENT_LABEL,
   CASE_PROGRESS_LABEL,
   CASE_TYPE_LABEL,
+  CaseInvolvement,
   CaseProgress,
   CaseType,
   ICaseItem,
 } from "../interfaces/professionalCase.interface";
 import { ApiError } from "../utils/ApiError";
+import { pickFields } from "../utils/pick";
 import { sendNotificationToMany } from "../services/notification.service";
 import ExcelJS from "exceljs";
 import { User } from "../models/user.model";
+import { assertEditable, assertOpenDate } from "./archive.service";
+
+/** Field client được phép gửi khi thêm / sửa dòng (không có createdBy, completedAt, submissionDeadline...) */
+const ITEM_FIELDS = [
+  "workDate",
+  "content",
+  "traces",
+  "officers",
+  "caseType",
+  "involvement",
+  "recordOfficers",
+  "unit",
+  "note",
+  "progress",
+  "imageCount",
+  "hasImages",
+  "participants",
+  "ward",
+] as const;
 
 // =======================
 // 🔹 1. Lấy hồ sơ theo ID
@@ -38,7 +60,7 @@ export const getCaseById = async (id: string) => {
 // 🔹 2. Lấy toàn bộ hồ sơ
 // =======================
 
-export const getAllCases = async () => {
+export const getAllCases = async (year?: number) => {
   const now = new Date();
 
   const currentMonth = now.getMonth() + 1;
@@ -74,7 +96,10 @@ export const getAllCases = async () => {
   // 🔹 3. Trả về toàn bộ list
   // =======================
 
-  return ProfessionalCase.find().sort({ caseYear: -1, caseMonth: -1 }).lean();
+  // Web gửi ?year= để chỉ tải 1 năm (đỡ nặng khi dữ liệu nhiều năm); app mobile cũ không gửi → trả tất cả
+  return ProfessionalCase.find(year ? { caseYear: year } : {})
+    .sort({ caseYear: -1, caseMonth: -1 })
+    .lean();
 };
 
 // =======================
@@ -143,9 +168,13 @@ export const addCaseItem = async ({
   data: Partial<ICaseItem>;
   userId: string;
 }) => {
+  data = pickFields(data, ITEM_FIELDS) as Partial<ICaseItem>;
+
   if (!workDate) {
     throw new ApiError(400, "Thiếu ngày làm");
   }
+
+  await assertOpenDate(workDate);
 
   if (!data.officers || !Array.isArray(data.officers)) {
     throw new ApiError(400, "Danh sách cán bộ không hợp lệ");
@@ -235,6 +264,8 @@ export const updateCaseItem = async ({
   data: Partial<ICaseItem>;
   userId: string;
 }) => {
+  data = pickFields(data, ITEM_FIELDS) as Partial<ICaseItem>;
+
   // =======================
   // 🔹 1. Tìm document chứa item
   // =======================
@@ -257,6 +288,12 @@ export const updateCaseItem = async ({
 
   if (!oldItem) {
     throw new ApiError(404, "Không tìm thấy dữ liệu");
+  }
+
+  // Năm đã chốt sổ: chỉ hồ sơ còn "Đang chờ" mới được sửa tiếp
+  await assertEditable(oldItem.workDate, { unfinished: oldItem.progress === "PENDING" });
+  if (data.workDate && new Date(data.workDate).getTime() !== new Date(oldItem.workDate).getTime()) {
+    await assertOpenDate(data.workDate);
   }
 
   // =======================
@@ -307,7 +344,7 @@ export const updateCaseItem = async ({
     {
       $set: updateData,
     },
-    { new: true },
+    { new: true, runValidators: true },
   );
 
   if (!updatedDoc) {
@@ -405,6 +442,8 @@ export const deleteCaseItem = async ({
   if (!oldItem) {
     throw new ApiError(404, "Không tìm thấy dữ liệu");
   }
+
+  await assertEditable(oldItem.workDate, { remove: true });
 
   // =======================
   // 🔹 3. Xoá khỏi DB
@@ -603,6 +642,9 @@ export const exportProfessionalExcel = async (id: string, res: any) => {
 
   const caseItem = await ProfessionalCase.findById(id)
     .populate("mainContent.officers", "name") // 👈 lấy tên
+    .populate("mainContent.recordOfficers.report", "name")
+    .populate("mainContent.recordOfficers.diagram", "name")
+    .populate("mainContent.recordOfficers.photos", "name")
     .lean();
 
   if (!caseItem) {
@@ -617,6 +659,7 @@ export const exportProfessionalExcel = async (id: string, res: any) => {
   sheet.columns = [
     { header: "STT", key: "stt", width: 6 },
     { header: "NGÀY LÀM", key: "workDate", width: 15 },
+    { header: "HỖ TRỢ / TRỰC TIẾP", key: "involvement", width: 14 },
     { header: "NỘI DUNG VỤ VIỆC", key: "content", width: 90 },
     { header: "DẤU VẾT", key: "traces", width: 30 },
     { header: "CÁN BỘ THAM GIA", key: "participants", width: 30 },
@@ -624,9 +667,19 @@ export const exportProfessionalExcel = async (id: string, res: any) => {
     { header: "GHI CHÚ", key: "note", width: 25 },
     { header: "LOẠI VỤ VIỆC", key: "caseType", width: 15 },
     { header: "ĐƠN VỊ", key: "unit", width: 20 },
+    { header: "ĐỊA BÀN", key: "ward", width: 20 },
     { header: "TIẾN ĐỘ", key: "progress", width: 20 },
     { header: "ĐỀ XUẤT ẢNH", key: "imageCount", width: 20 },
+    { header: "BIÊN BẢN KNHT", key: "recReport", width: 24 },
+    { header: "SƠ ĐỒ HT", key: "recDiagram", width: 24 },
+    { header: "BẢN ẢNH", key: "recPhotos", width: 24 },
   ];
+
+  const names = (list?: any[]) =>
+    (list || [])
+      .map((o: any) => o?.name)
+      .filter(Boolean)
+      .join(", ");
 
   // ✅ STYLE HEADER
   const headerRow = sheet.getRow(1);
@@ -674,6 +727,9 @@ export const exportProfessionalExcel = async (id: string, res: any) => {
     sheet.addRow({
       stt: index + 1,
       workDate: formatDate(item.workDate),
+      involvement: item.involvement
+        ? CASE_INVOLVEMENT_LABEL[item.involvement as CaseInvolvement]
+        : "",
       content: item.content,
       traces: item.traces,
       participants: item.participants,
@@ -687,8 +743,12 @@ export const exportProfessionalExcel = async (id: string, res: any) => {
       note: item.note,
       caseType: CASE_TYPE_LABEL[item.caseType as CaseType],
       unit: item.unit,
+      ward: item.ward || "",
       progress: CASE_PROGRESS_LABEL[item.progress as CaseProgress],
       imageCount: item.hasImages ? item.imageCount.toString() : "-",
+      recReport: names(item.recordOfficers?.report),
+      recDiagram: names(item.recordOfficers?.diagram),
+      recPhotos: names(item.recordOfficers?.photos),
     });
   });
 
@@ -704,6 +764,10 @@ export const exportProfessionalExcel = async (id: string, res: any) => {
       vertical: "middle",
     };
     row.getCell("workDate").alignment = {
+      horizontal: "center",
+      vertical: "middle",
+    };
+    row.getCell("involvement").alignment = {
       horizontal: "center",
       vertical: "middle",
     };
@@ -772,6 +836,8 @@ export const setSubmissionDeadline = async ({
   if (!item) {
     throw new ApiError(404, "Dòng dữ liệu không tồn tại");
   }
+
+  await assertEditable(item.workDate, { unfinished: item.progress === "PENDING" });
 
   item.submissionDeadline = submissionDeadline;
 

@@ -8,7 +8,10 @@ export const getNotifications = async (req: Request, res: Response) => {
 };
 
 export const markAsRead = async (req: Request, res: Response) => {
-  await notificationService.markNotificationAsRead(req.params.id.toString());
+  await notificationService.markNotificationAsRead(
+    req.params.id.toString(),
+    req.user!.id.toString(),
+  );
   res.json({ success: true });
 };
 

@@ -1,6 +1,24 @@
 import mongoose, { Schema } from "mongoose";
 import { testScopePlugin } from "../plugins/testScope.plugin";
-import { IProfessionalCase } from "../interfaces/professionalCase.interface";
+import {
+  CASE_TYPES,
+  IProfessionalCase,
+} from "../interfaces/professionalCase.interface";
+
+const officerRefs = {
+  type: [{ type: Schema.Types.ObjectId, ref: "User" }],
+  default: [],
+};
+
+/** Cán bộ làm hồ sơ — mỗi mục chọn nhiều cán bộ */
+const RecordOfficersSchema = new Schema(
+  {
+    report: officerRefs, // Biên bản KNHT
+    diagram: officerRefs, // Sơ đồ HT
+    photos: officerRefs, // Bản ảnh
+  },
+  { _id: false },
+);
 
 const CaseItemSchema = new Schema(
   {
@@ -18,21 +36,25 @@ const CaseItemSchema = new Schema(
 
     caseType: {
       type: String,
-      enum: [
-        "TNGT",
-        "TNLĐ",
-        "CYGTT",
-        "OTHER_DEATH",
-        "DRUG",
-        "RAPE",
-        "MURDER",
-        "THEFT",
-        "OTHER",
-      ],
+      enum: CASE_TYPES,
       required: true,
     },
 
+    // Hỗ trợ / Trực tiếp tiến hành (vụ cũ để trống)
+    involvement: {
+      type: String,
+      enum: ["SUPPORT", "DIRECT", null],
+      default: null,
+    },
+
+    recordOfficers: {
+      type: RecordOfficersSchema,
+      default: undefined,
+    },
+
     unit: { type: String, default: "" },
+    // Địa bàn xảy ra vụ việc (1 trong 40 phường/xã — danh sách khách gửi), để xuất số liệu theo địa bàn
+    ward: { type: String, default: "", trim: true, maxlength: 100 },
     note: { type: String, default: "" },
 
     progress: {

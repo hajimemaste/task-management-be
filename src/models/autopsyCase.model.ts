@@ -41,6 +41,27 @@ const AutopsyItemSchema = new Schema(
 
     unit: { type: String },
 
+    // Đơn vị phối hợp
+    coordinatingUnit: {
+      type: String,
+      enum: ["DOH_FORENSIC", "PC09", null],
+      default: null,
+    },
+
+    // Hồ sơ thanh toán (4 ô tích)
+    paymentDocs: {
+      type: new Schema(
+        {
+          report: { type: Boolean, default: false },
+          decision: { type: Boolean, default: false },
+          conclusion: { type: Boolean, default: false },
+          assignmentList: { type: Boolean, default: false },
+        },
+        { _id: false },
+      ),
+      default: undefined,
+    },
+
     participants: {
       type: String,
     },

@@ -10,6 +10,7 @@ import {
   getListAll,
 } from "../controllers/dropbox.controller";
 import { authMiddleware, restoreScope } from "../middlewares/auth.middleware";
+import { requireAdmin } from "../middlewares/requireAdmin.middleware";
 
 const router = Router();
 
@@ -22,11 +23,12 @@ const upload = multer({
   },
 
   fileFilter: (req, file, cb) => {
-    cb(null, true);
-
+    // gọi cb đúng 1 lần (trước đây gọi cb(null, true) trước nên không chặn được gì)
     if (file.mimetype.includes("exe")) {
       return cb(new Error("File not allowed"));
     }
+
+    cb(null, true);
   },
 });
 
@@ -52,17 +54,19 @@ router.post(
 
 // ================== FILE MANAGER ==================
 
+// 🔐 Quản lý file/thư mục tuỳ ý: chỉ admin (web trang Files, app màn sửa nhiệm vụ của admin)
+
 // 📥 Tạo forder
-router.post("/create-folder", authMiddleware, createFolder);
+router.post("/create-folder", authMiddleware, requireAdmin, createFolder);
 
 // 📥 list file
-router.post("/list", authMiddleware, getFiles);
+router.post("/list", authMiddleware, requireAdmin, getFiles);
 
 // ❌ delete file
-router.delete("/delete", authMiddleware, removeFile);
+router.delete("/delete", authMiddleware, requireAdmin, removeFile);
 
 // ✏️ rename file
-router.put("/rename", authMiddleware, rename);
+router.put("/rename", authMiddleware, requireAdmin, rename);
 
 router.post("/all", authMiddleware, getListAll);
 

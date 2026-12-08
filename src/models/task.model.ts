@@ -1,6 +1,11 @@
 import mongoose, { Schema } from "mongoose";
 import { testScopePlugin } from "../plugins/testScope.plugin";
-import { ITask } from "../interfaces/task.interface";
+import {
+  GD_CATEGORIES,
+  ITask,
+  TASK_LEVELS,
+  TM_CATEGORIES,
+} from "../interfaces/task.interface";
 
 // =======================
 // 🔹 Assignment Schema
@@ -39,10 +44,31 @@ const TaskSchema = new Schema<ITask>(
 
     description: String,
 
+    // TM = Công tác tham mưu, tổng hợp · GD = Trợ lý giám định
+    // (dữ liệu cũ không có trường này → coi là TM)
+    module: {
+      type: String,
+      enum: ["TM", "GD"],
+      default: "TM",
+    },
+
     category: {
       type: String,
-      enum: ["PARTY", "MASS", "DISCIPLINE", "LOGISTICS", "OTHER"],
+      enum: [...TM_CATEGORIES, ...GD_CATEGORIES],
       required: true,
+    },
+
+    // Cấp tham mưu (TM)
+    level: {
+      type: String,
+      enum: TASK_LEVELS,
+    },
+
+    // Đơn vị trưng cầu (GD)
+    requestingUnit: {
+      type: String,
+      trim: true,
+      maxlength: 200,
     },
 
     deadline: {
@@ -100,5 +126,6 @@ TaskSchema.plugin(testScopePlugin);
 
 TaskSchema.index({ deadline: 1 });
 TaskSchema.index({ "assignments.userId": 1 });
+TaskSchema.index({ module: 1, deadline: 1 });
 
 export const Task = mongoose.model<ITask>("Task", TaskSchema);

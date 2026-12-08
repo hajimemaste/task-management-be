@@ -218,13 +218,15 @@ export const sendNotificationToMany = async ({
     })),
   );
 
-  const userIdStrings = users.map((u) => u._id.toString());
 
   // =======================
   // 🔥 2. REALTIME - LIST
   // =======================
-  emitToUsers(userIdStrings, "notification:new", {
-    notifications,
+  // Mỗi người chỉ nhận bản ghi của chính mình (không lộ danh sách người nhận khác)
+  notifications.forEach((n) => {
+    emitToUsers([n.userId.toString()], "notification:new", {
+      notifications: [n],
+    });
   });
 
   // =======================
@@ -275,9 +277,9 @@ export const getNotificationsByUser = async (userId: string) => {
   return Notification.find({ userId }).sort({ createdAt: -1 }).limit(50);
 };
 
-// 🔹 Mark read
-export const markNotificationAsRead = async (id: string) => {
-  return Notification.findByIdAndUpdate(id, { isRead: true });
+// 🔹 Mark read (chỉ thông báo của chính mình)
+export const markNotificationAsRead = async (id: string, userId: string) => {
+  return Notification.findOneAndUpdate({ _id: id, userId }, { isRead: true });
 };
 
 // 🔹 Count unread

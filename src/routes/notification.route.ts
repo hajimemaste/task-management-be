@@ -29,6 +29,11 @@ router.get(
   notificationController.getAllNotifications,
 );
 
-router.post("/test-push", notificationController.testPushController);
+router.post(
+  "/test-push",
+  authMiddleware,
+  requireAdmin,
+  notificationController.testPushController,
+);
 
 export default router;

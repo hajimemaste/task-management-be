@@ -7,11 +7,25 @@ import { Types } from "mongoose";
 import { Notification } from "../models/notification.model";
 import { userScopeFilter } from "../utils/requestContext";
 import { isMasterEmail } from "../utils/master";
+import { pickFields } from "../utils/pick";
+
+/** Field người dùng được tự sửa trong hồ sơ — KHÔNG có role, status, email, password, fcmTokens... */
+const PROFILE_FIELDS = [
+  "name",
+  "avatar",
+  "gender",
+  "dateOfBirth",
+  "phoneNumber",
+  "position",
+  "rank",
+] as const;
 
 export const updateProfileService = async (
   userId: string,
-  payload: IUpdateProfile,
+  rawPayload: unknown,
 ) => {
+  const payload = pickFields(rawPayload, PROFILE_FIELDS) as IUpdateProfile;
+
   const existingUser = await User.findById(userId);
 
   if (!existingUser) {
@@ -278,9 +292,35 @@ export const getFullStatisticsAggregate = async (
       $group: {
         _id: "$assignments.userId",
 
+        // Tham mưu, tổng hợp (task cũ không có module = TM)
         thamMuuVanBan: {
           $sum: {
-            $cond: [{ $eq: ["$status", "COMPLETED"] }, 1, 0],
+            $cond: [
+              {
+                $and: [
+                  { $eq: ["$status", "COMPLETED"] },
+                  { $ne: ["$module", "GD"] },
+                ],
+              },
+              1,
+              0,
+            ],
+          },
+        },
+
+        // Trợ lý giám định
+        giamDinh: {
+          $sum: {
+            $cond: [
+              {
+                $and: [
+                  { $eq: ["$status", "COMPLETED"] },
+                  { $eq: ["$module", "GD"] },
+                ],
+              },
+              1,
+              0,
+            ],
           },
         },
 
@@ -373,6 +413,7 @@ export const getFullStatisticsAggregate = async (
 
         // 🔥 GỘP 2 NGUỒN
         thamMuuVanBan: taskData.thamMuuVanBan || 0,
+        giamDinh: taskData.giamDinh || 0,
 
         treHan: (taskData.treHan || 0) + (lateCaseData.lateCases || 0),
       },
@@ -439,9 +480,35 @@ export const getMyStatisticsAggregate = async (userId: string) => {
       $group: {
         _id: "$assignments.userId",
 
+        // Tham mưu, tổng hợp (task cũ không có module = TM)
         thamMuuVanBan: {
           $sum: {
-            $cond: [{ $eq: ["$status", "COMPLETED"] }, 1, 0],
+            $cond: [
+              {
+                $and: [
+                  { $eq: ["$status", "COMPLETED"] },
+                  { $ne: ["$module", "GD"] },
+                ],
+              },
+              1,
+              0,
+            ],
+          },
+        },
+
+        // Trợ lý giám định
+        giamDinh: {
+          $sum: {
+            $cond: [
+              {
+                $and: [
+                  { $eq: ["$status", "COMPLETED"] },
+                  { $eq: ["$module", "GD"] },
+                ],
+              },
+              1,
+              0,
+            ],
           },
         },
 
@@ -560,8 +627,9 @@ export const getMyStatisticsAggregate = async (userId: string) => {
 
     // 🔥 GỘP 2 NGUỒN
     thamMuuVanBan: taskData.thamMuuVanBan || 0,
+        giamDinh: taskData.giamDinh || 0,
 
-    treHan: taskData.treHan || 0 + lateCases,
+    treHan: (taskData.treHan || 0) + lateCases,
   };
 };
 
@@ -655,24 +723,39 @@ export const getDashboardData = async (userId: string, role: string) => {
     .lean();
 
   // =====================
-  // 📈 CHART (7 ngày)
+  // 📈 CHART (14 ngày gần nhất, theo giờ VN)
   // =====================
+  const chartFrom = new Date(now.getTime() - 14 * 24 * 60 * 60 * 1000);
+
   const last7Days = await Task.aggregate([
     {
-      $match: isAdmin
-        ? {}
-        : { "assignments.userId": new Types.ObjectId(userId) },
+      $match: {
+        ...(isAdmin ? {} : { "assignments.userId": new Types.ObjectId(userId) }),
+        createdAt: { $gte: chartFrom },
+      },
     },
     {
       $group: {
         _id: {
-          $dateToString: { format: "%d/%m", date: "$createdAt" },
+          $dateToString: {
+            format: "%Y-%m-%d",
+            date: "$createdAt",
+            timezone: "Asia/Ho_Chi_Minh",
+          },
         },
         count: { $sum: 1 },
       },
     },
+    // sắp theo ngày thật (trước đây sắp chuỗi "dd/mm" nên sai thứ tự khi qua tháng)
+    { $sort: { _id: 1 } },
+    // giữ định dạng "dd/mm" mà app / web đang đọc
     {
-      $sort: { _id: 1 },
+      $project: {
+        _id: {
+          $concat: [{ $substrCP: ["$_id", 8, 2] }, "/", { $substrCP: ["$_id", 5, 2] }],
+        },
+        count: 1,
+      },
     },
   ]);
 

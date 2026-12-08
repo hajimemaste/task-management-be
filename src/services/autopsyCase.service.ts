@@ -3,14 +3,50 @@ import { AutopsyCase } from "../models/autopsyCase.model";
 import {
   AUTOPSY_FORM_LABEL,
   AutopsyForm,
+  COORDINATING_UNIT_LABEL,
+  CoordinatingUnit,
   IAutopsyItem,
   TIME_CATEGORY_LABEL,
   TimeCategory,
 } from "../interfaces/autopsyCase.interface";
 import { ApiError } from "../utils/ApiError";
+
+/** "DS phân công" trong Hồ sơ thanh toán thay cho hasAssignment cũ → ghi cả 2 để app mobile bản cũ vẫn đúng */
+const syncAssignment = (data: Partial<IAutopsyItem>) => {
+  if (data.paymentDocs && typeof data.paymentDocs.assignmentList === "boolean") {
+    data.hasAssignment = data.paymentDocs.assignmentList;
+  }
+  return data;
+};
+import { pickFields } from "../utils/pick";
 import { sendNotificationToMany } from "./notification.service";
 import ExcelJS from "exceljs";
 import { User } from "../models/user.model";
+import { assertEditable, assertOpenDate } from "./archive.service";
+
+/** Biên bản còn thiếu hồ sơ thanh toán = việc chưa xong (năm đã chốt sổ vẫn được bổ sung) */
+const missingPaymentDocs = (i: Partial<IAutopsyItem>) => {
+  const d = i.paymentDocs;
+  return !d || !(d.report && d.decision && d.conclusion && d.assignmentList);
+};
+
+/** Field client được phép gửi khi thêm / sửa dòng (không có createdBy, completedAt, submissionDeadline...) */
+const ITEM_FIELDS = [
+  "executionDate",
+  "corpseName",
+  "birthYear",
+  "form",
+  "timeCategory",
+  "summary",
+  "officers",
+  "hasAssignment",
+  "coordinatingUnit",
+  "paymentDocs",
+  "unit",
+  "participants",
+  "paymentAmount",
+  "paymentStatus",
+] as const;
 
 // =======================
 // 🔹 1. Lấy hồ sơ theo ID
@@ -38,7 +74,7 @@ export const getCaseById = async (id: string) => {
 // 🔹 2. Lấy toàn bộ hồ sơ + auto create tháng
 // =======================
 
-export const getAllCases = async () => {
+export const getAllCases = async (onlyYear?: number) => {
   const now = new Date();
   const month = now.getMonth() + 1;
   const year = now.getFullYear();
@@ -54,7 +90,10 @@ export const getAllCases = async () => {
     { upsert: true },
   );
 
-  return AutopsyCase.find().sort({ caseYear: -1, caseMonth: -1 }).lean();
+  // Web gửi ?year= để chỉ tải 1 năm; app mobile cũ không gửi → trả tất cả
+  return AutopsyCase.find(onlyYear ? { caseYear: onlyYear } : {})
+    .sort({ caseYear: -1, caseMonth: -1 })
+    .lean();
 };
 
 // =======================
@@ -117,12 +156,21 @@ export const addCaseItem = async ({
   data: Partial<IAutopsyItem>;
   userId: string;
 }) => {
+  data = syncAssignment(pickFields(data, ITEM_FIELDS) as Partial<IAutopsyItem>);
+
   if (!executionDate) {
     throw new ApiError(400, "Thiếu ngày thực hiện");
   }
 
-  if (!data.officers || !Array.isArray(data.officers)) {
+  await assertOpenDate(executionDate);
+
+  // "Người ký biên bản" = cán bộ chọn trong danh sách (officers) + tên tự nhập (participants)
+  if (data.officers !== undefined && !Array.isArray(data.officers)) {
     throw new ApiError(400, "Danh sách cán bộ không hợp lệ");
+  }
+  data.officers = data.officers || [];
+  if (!data.officers.length && !data.participants?.trim()) {
+    throw new ApiError(400, "Cần ít nhất 1 người ký biên bản");
   }
 
   const doc = await getOrCreateMonthlyCase(executionDate);
@@ -188,6 +236,8 @@ export const updateCaseItem = async ({
   data: Partial<IAutopsyItem>;
   userId: string;
 }) => {
+  data = syncAssignment(pickFields(data, ITEM_FIELDS) as Partial<IAutopsyItem>);
+
   const doc = await AutopsyCase.findOne({
     "mainContent._id": itemId,
   });
@@ -202,6 +252,15 @@ export const updateCaseItem = async ({
     throw new ApiError(404, "Không tìm thấy dữ liệu");
   }
 
+  // Năm đã chốt sổ: chỉ biên bản còn thiếu hồ sơ thanh toán mới được sửa tiếp
+  await assertEditable(oldItem.executionDate, { unfinished: missingPaymentDocs(oldItem) });
+  if (
+    data.executionDate &&
+    new Date(data.executionDate).getTime() !== new Date(oldItem.executionDate).getTime()
+  ) {
+    await assertOpenDate(data.executionDate);
+  }
+
   const updateData: any = {};
 
   Object.keys(data).forEach((key) => {
@@ -211,7 +270,7 @@ export const updateCaseItem = async ({
   const updatedDoc = await AutopsyCase.findOneAndUpdate(
     { "mainContent._id": new Types.ObjectId(itemId) },
     { $set: updateData },
-    { new: true },
+    { new: true, runValidators: true },
   );
 
   if (!updatedDoc) {
@@ -289,6 +348,8 @@ export const deleteCaseItem = async ({
   if (!oldItem) {
     throw new ApiError(404, "Không tìm thấy dữ liệu");
   }
+
+  await assertEditable(oldItem.executionDate, { remove: true });
 
   const updatedDoc = await AutopsyCase.findOneAndUpdate(
     { "mainContent._id": new Types.ObjectId(itemId) },
@@ -456,12 +517,14 @@ export const exportAutopsyExcel = async (id: string, res: any) => {
     { header: "HÌNH THỨC", key: "form", width: 15 },
     { header: "THỜI GIAN", key: "timeCategory", width: 20 },
     { header: "NỘI DUNG", key: "summary", width: 30 },
-    { header: "CÁN THAM GIA", key: "participants", width: 25 },
-    { header: "CÁN BỘ", key: "officers", width: 25 },
-    { header: "PHÂN CÔNG", key: "hasAssignment", width: 15 },
+    { header: "NGƯỜI KÝ BIÊN BẢN", key: "signers", width: 32 },
     { header: "ĐƠN VỊ", key: "unit", width: 20 },
+    { header: "ĐƠN VỊ PHỐI HỢP", key: "coordinatingUnit", width: 22 },
+    { header: "BIÊN BẢN KNTT", key: "docReport", width: 11 },
+    { header: "QĐ TRƯNG CẦU", key: "docDecision", width: 11 },
+    { header: "KLGĐ", key: "docConclusion", width: 9 },
+    { header: "DS PHÂN CÔNG", key: "docAssignment", width: 11 },
     { header: "SỐ TIỀN", key: "paymentAmount", width: 15 },
-    { header: "THANH TOÁN", key: "paymentStatus", width: 15 },
   ];
 
   // ✅ STYLE HEADER
@@ -519,18 +582,24 @@ export const exportAutopsyExcel = async (id: string, res: any) => {
         TIME_CATEGORY_LABEL[item.timeCategory as TimeCategory] ||
         item.timeCategory,
       summary: item.summary,
-      participants: item.participants,
-
-      // ✅ officers → tên
-      officers: item.officers
-        ?.map((o: any) => o?.name)
+      // Người ký biên bản = cán bộ đã chọn + tên tự nhập
+      signers: [
+        ...(item.officers || []).map((o: any) => o?.name),
+        item.participants?.trim(),
+      ]
         .filter(Boolean)
         .join(", "),
 
-      hasAssignment: item.hasAssignment ? "Có" : "Không",
       unit: item.unit,
+      coordinatingUnit: item.coordinatingUnit
+        ? COORDINATING_UNIT_LABEL[item.coordinatingUnit as CoordinatingUnit]
+        : "",
+      docReport: item.paymentDocs?.report ? "X" : "",
+      docDecision: item.paymentDocs?.decision ? "X" : "",
+      docConclusion: item.paymentDocs?.conclusion ? "X" : "",
+      // vụ cũ chưa có paymentDocs → lấy theo "Danh sách phân công" cũ
+      docAssignment: (item.paymentDocs?.assignmentList ?? item.hasAssignment) ? "X" : "",
       paymentAmount: item.paymentAmount || 0,
-      paymentStatus: item.paymentStatus === "PAID" ? "Đã thanh toán" : "Chưa",
     });
   });
 
@@ -549,7 +618,7 @@ export const exportAutopsyExcel = async (id: string, res: any) => {
       horizontal: "center",
       vertical: "middle",
     };
-    row.getCell("hasAssignment").alignment = {
+    row.getCell("docAssignment").alignment = {
       horizontal: "center",
       vertical: "middle",
     };
@@ -561,10 +630,13 @@ export const exportAutopsyExcel = async (id: string, res: any) => {
       horizontal: "center",
       vertical: "middle",
     };
-    row.getCell("paymentStatus").alignment = {
-      horizontal: "center",
-      vertical: "middle",
-    };
+    ["coordinatingUnit", "docReport", "docDecision", "docConclusion"].forEach(
+      (key) =>
+        (row.getCell(key).alignment = {
+          horizontal: "center",
+          vertical: "middle",
+        }),
+    );
 
     row.eachCell((cell) => {
       cell.border = {

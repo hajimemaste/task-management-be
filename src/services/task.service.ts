@@ -6,6 +6,63 @@ import { deleteFolder, renameFolderService } from "./dropbox.service";
 import { User } from "../models/user.model";
 import { Notification } from "../models/notification.model";
 import { toEndOfDay } from "../utils/toEndOfDay";
+import { assertEditable, assertOpenDate } from "./archive.service";
+import {
+  GD_CATEGORIES,
+  TASK_LEVELS,
+  TM_CATEGORIES,
+  TaskModule,
+} from "../interfaces/task.interface";
+
+// =======================
+// 🔹 Module TM (tham mưu, tổng hợp) / GD (trợ lý giám định)
+// =======================
+
+export const parseModule = (raw: unknown): TaskModule | undefined =>
+  raw === "TM" || raw === "GD" ? raw : undefined;
+
+/** Điều kiện lọc theo module — task cũ không có trường module được tính là TM */
+export const moduleMatch = (module?: TaskModule) => {
+  if (module === "GD") return { module: "GD" };
+  if (module === "TM") return { module: { $ne: "GD" } };
+  return {};
+};
+
+/** Kiểm tra loại công tác / cấp tham mưu / đơn vị trưng cầu theo module */
+const normalizeModuleFields = ({
+  module,
+  category,
+  level,
+  requestingUnit,
+}: {
+  module: TaskModule;
+  category: any;
+  level?: any;
+  requestingUnit?: any;
+}) => {
+  const categories: readonly string[] =
+    module === "GD" ? GD_CATEGORIES : TM_CATEGORIES;
+
+  if (!categories.includes(category)) {
+    throw new ApiError(
+      400,
+      module === "GD" ? "Lĩnh vực giám định không hợp lệ" : "Loại công tác không hợp lệ",
+    );
+  }
+
+  if (module === "GD") {
+    const unit = typeof requestingUnit === "string" ? requestingUnit.trim() : "";
+    if (unit.length > 200) {
+      throw new ApiError(400, "Đơn vị trưng cầu tối đa 200 ký tự");
+    }
+    return { category, level: undefined, requestingUnit: unit || undefined };
+  }
+
+  if (level && !(TASK_LEVELS as readonly string[]).includes(level)) {
+    throw new ApiError(400, "Cấp tham mưu không hợp lệ");
+  }
+  return { category, level: level || undefined, requestingUnit: undefined };
+};
 // =======================
 // 🔹 1. Tạo task (Admin)
 // =======================
@@ -18,7 +75,13 @@ export const createTask = async ({
   attachments,
   userIds,
   userId,
+  module: rawModule,
+  level,
+  requestingUnit,
 }: any) => {
+  const module: TaskModule = parseModule(rawModule) ?? "TM";
+  const extra = normalizeModuleFields({ module, category, level, requestingUnit });
+
   if (!userIds?.length) {
     throw new ApiError(400, "Phải chọn ít nhất 1 người");
   }
@@ -46,6 +109,9 @@ export const createTask = async ({
     throw new ApiError(400, "Tên nhiệm vụ đã tồn tại");
   }
 
+  // Không giao việc có hạn nằm trong năm đã chốt sổ
+  await assertOpenDate(toEndOfDay(deadline));
+
   const assignments = userIds.map((id: string) => ({
     userId: new Types.ObjectId(id),
     status: "PENDING",
@@ -54,7 +120,8 @@ export const createTask = async ({
   const task = await Task.create({
     title,
     description,
-    category,
+    module,
+    ...extra,
     deadline: toEndOfDay(deadline),
     attachments,
     assignments,
@@ -64,7 +131,8 @@ export const createTask = async ({
   // 🔔 notify user
   await sendNotificationToMany({
     userIds,
-    title: "Bạn được giao nhiệm vụ",
+    title:
+      module === "GD" ? "Bạn được giao việc giám định" : "Bạn được giao nhiệm vụ",
     body: title,
     type: "TASK_ASSIGNED",
     data: { taskId: task._id.toString() },
@@ -157,8 +225,8 @@ export const completeTaskByUser = async ({
     throw new ApiError(400, "Bạn chưa nhận nhiệm vụ");
   }
 
-  // ⚠️ tránh bấm nhiều lần
-  if (task.status !== "ACTIVE") {
+  // ⚠️ tránh bấm nhiều lần (nhiệm vụ quá hạn vẫn được báo cáo hoàn thành — tính là trễ hạn)
+  if (task.status !== "ACTIVE" && task.status !== "OVERDUE") {
     throw new ApiError(400, "Task không ở trạng thái hợp lệ");
   }
 
@@ -166,8 +234,13 @@ export const completeTaskByUser = async ({
   // 🔥 chuyển sang chờ duyệt
   // =======================
 
+  const now = new Date();
+
+  assignment.status = "DONE";
+  assignment.completedAt = now;
+
   task.status = "PENDING_APPROVAL";
-  task.completedAt = new Date();
+  task.completedAt = now;
 
   await task.save();
 
@@ -209,8 +282,14 @@ export const approveTask = async ({ taskId, adminId }: any) => {
 
   await task.save();
 
+  // 🔔 báo cho người được giao + người tạo (admin được gửi kèm trong sendNotificationToMany)
   await sendNotificationToMany({
-    userIds: [task.createdBy.toString()],
+    userIds: [
+      ...new Set([
+        ...task.assignments.map((a) => a.userId.toString()),
+        task.createdBy.toString(),
+      ]),
+    ],
     title: "Nhiệm vụ đã hoàn thành và được duyệt",
     body: task.title,
     type: "TASK_APPROVED",
@@ -232,7 +311,8 @@ export const deleteTask = async ({ taskId, adminId }: any) => {
 
   if (!task) throw new ApiError(404, "Task không tồn tại");
 
-  // 👉 admin được xoá task ở mọi trạng thái
+  // 👉 admin được xoá task ở mọi trạng thái — trừ việc đã hoàn thành của năm đã chốt sổ
+  await assertEditable(task.deadline, { remove: true, unfinished: task.status !== "COMPLETED" });
 
   const userIds = task.assignments.map((a) => a.userId.toString());
 
@@ -258,7 +338,8 @@ export const deleteTask = async ({ taskId, adminId }: any) => {
     title: "Nhiệm vụ đã bị xoá",
     body: task.title,
     type: "SYSTEM",
-    data: { taskId },
+    // không kèm taskId: nhiệm vụ đã xoá, bấm vào thông báo không mở được
+    data: {},
   });
 
   return { success: true };
@@ -272,6 +353,7 @@ export const getMyTasks = async (
   userId: string,
   month?: number,
   year?: number,
+  module?: TaskModule,
 ) => {
   const currentMonth = new Date().getMonth() + 1; // 1 -> 12
   const filterMonth = month || currentMonth;
@@ -281,6 +363,7 @@ export const getMyTasks = async (
     {
       $match: {
         "assignments.userId": new Types.ObjectId(userId),
+        ...moduleMatch(module),
       },
     },
     {
@@ -348,12 +431,17 @@ export const getMyTasks = async (
 // 🔹 7. Admin lấy tất cả
 // =======================
 
-export const getAllTasks = async (month?: number, year?: number) => {
+export const getAllTasks = async (
+  month?: number,
+  year?: number,
+  module?: TaskModule,
+) => {
   const currentMonth = new Date().getMonth() + 1; // 1 -> 12
   const filterMonth = month || currentMonth;
   const filterYear = year || new Date().getFullYear();
 
   const tasks = await Task.aggregate([
+    { $match: moduleMatch(module) },
     {
       $match: {
         $expr: {
@@ -422,8 +510,9 @@ export const filterTasks = async ({
   userId,
   fromDate,
   toDate,
+  module,
 }: any) => {
-  const query: any = {};
+  const query: any = { ...moduleMatch(module) };
 
   if (status) query.status = status;
   if (category) query.category = category;
@@ -504,22 +593,37 @@ export const getTaskDetail = async ({
 export const updateTask = async ({
   taskId,
   userId,
+  role,
   title,
   description,
   category,
   deadline,
   attachments,
   userIds,
+  level,
+  requestingUnit,
 }: any) => {
   const task = await Task.findById(taskId);
 
   if (!task) throw new ApiError(404, "Task không tồn tại");
 
+  // 🔐 Chỉ admin/dev, người tạo hoặc người được giao mới được sửa
+  const isAdmin = role === "admin" || role === "dev";
+  const isOwner = task.createdBy?.toString() === userId;
+  const isAssigned = task.assignments.some(
+    (a) => a.userId.toString() === userId,
+  );
+
+  if (!isAdmin && !isOwner && !isAssigned) {
+    throw new ApiError(403, "Không có quyền sửa nhiệm vụ này");
+  }
+
   // =======================
   // 🔥 1. VALIDATE
   // =======================
-  if (task.status !== "ACTIVE") {
-    throw new ApiError(400, "Nhiệm vụ không được này không được cập nhật");
+  // Nhiệm vụ quá hạn vẫn sửa được (vd. gia hạn) — trạng thái được tính lại theo hạn mới bên dưới
+  if (task.status !== "ACTIVE" && task.status !== "OVERDUE") {
+    throw new ApiError(400, "Nhiệm vụ ở trạng thái này không được cập nhật");
   }
 
   if (!title || !title.trim()) {
@@ -565,9 +669,20 @@ export const updateTask = async ({
   // =======================
   // 🔥 3. UPDATE BASIC INFO
   // =======================
+  // module không đổi khi sửa; app mobile bản cũ không gửi level/requestingUnit → giữ nguyên giá trị cũ
+  const module: TaskModule = task.module === "GD" ? "GD" : "TM";
+  const extra = normalizeModuleFields({
+    module,
+    category,
+    level: level === undefined ? task.level : level,
+    requestingUnit: requestingUnit === undefined ? task.requestingUnit : requestingUnit,
+  });
+
   task.title = title;
   task.description = description;
-  task.category = category;
+  task.category = extra.category;
+  task.level = extra.level;
+  task.requestingUnit = extra.requestingUnit;
   task.attachments = attachments;
 
   // =======================
@@ -576,6 +691,11 @@ export const updateTask = async ({
 
   if (deadline) {
     const deadlineDate = toEndOfDay(deadline);
+
+    // Gia hạn sang năm mới thì được; dời hạn VÀO năm đã chốt sổ thì không
+    if (deadlineDate.getTime() !== new Date(task.deadline).getTime()) {
+      await assertOpenDate(deadlineDate);
+    }
 
     task.deadline = deadlineDate;
 

@@ -1,11 +1,31 @@
 import { Document, ObjectId } from "mongoose";
 
+/** Module: TM = Công tác tham mưu, tổng hợp · GD = Trợ lý giám định */
+export type TaskModule = "TM" | "GD";
+
+export const TM_CATEGORIES = [
+  "PARTY",
+  "MASS",
+  "DISCIPLINE",
+  "LOGISTICS",
+  "PROPAGANDA", // Tuyên truyền và chuyển đổi số
+  "OTHER",
+] as const;
+
+/** Lĩnh vực giám định (module GD) */
+export const GD_CATEGORIES = [
+  "GD_FINGERPRINT", // GĐ đường vân
+  "GD_MECHANICAL", // GĐ cơ học
+  "GD_WEAPON", // GĐ vũ khí
+] as const;
+
 export type TaskCategory =
-  | "PARTY"
-  | "MASS"
-  | "DISCIPLINE"
-  | "LOGISTICS"
-  | "OTHER";
+  | (typeof TM_CATEGORIES)[number]
+  | (typeof GD_CATEGORIES)[number];
+
+/** Cấp tham mưu (module TM) */
+export const TASK_LEVELS = ["TEAM", "DEPARTMENT", "CATP", "BUREAU"] as const;
+export type TaskLevel = (typeof TASK_LEVELS)[number];
 
 export type TaskStatus =
   | "ACTIVE"
@@ -31,7 +51,16 @@ export interface ITask extends Document {
   title: string;
   description?: string;
 
+  /** Thiếu = TM (dữ liệu cũ) */
+  module?: TaskModule;
+
   category: TaskCategory;
+
+  /** Cấp tham mưu — chỉ module TM */
+  level?: TaskLevel;
+
+  /** Đơn vị trưng cầu — chỉ module GD */
+  requestingUnit?: string;
 
   deadline: Date;
 

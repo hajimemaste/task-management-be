@@ -26,7 +26,10 @@ export const getCaseById = async (req: Request, res: Response) => {
 // =======================
 
 export const getAllCases = async (req: Request, res: Response) => {
-  const data = await autopsyService.getAllCases();
+  const year = Number(req.query.year);
+  const data = await autopsyService.getAllCases(
+    Number.isInteger(year) && year > 2000 ? year : undefined,
+  );
 
   res.json({
     success: true,

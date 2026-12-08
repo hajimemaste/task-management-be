@@ -1,15 +1,45 @@
 import { Document, ObjectId } from "mongoose";
 
-export type CaseType =
-  | "TNGT"
-  | "TNLĐ"
-  | "CYGTT"
-  | "OTHER_DEATH"
-  | "DRUG"
-  | "RAPE"
-  | "MURDER"
-  | "THEFT"
-  | "OTHER";
+/** 20 loại vụ việc — theo thứ tự trong mẫu "Số liệu khám nghiệm hiện trường". Mã cũ giữ nguyên. */
+export const CASE_TYPES = [
+  "MURDER", // Giết người
+  "SUICIDE", // Tự tử
+  "OTHER_DEATH", // Chết nguyên nhân khác
+  "RAPE", // Hiếp dâm, cưỡng dâm
+  "CYGTT", // Cố ý gây thương tích
+  "ROBBERY", // Cướp tài sản
+  "SNATCHING", // Cướp giật
+  "THEFT", // Trộm cắp tài sản
+  "TNGT", // Tai nạn giao thông
+  "OTHER_ACCIDENT", // Tai nạn khác
+  "FIRE", // Cháy, nổ
+  "PROPERTY_DAMAGE", // Hủy hoại / cố ý làm hư hỏng tài sản
+  "ENVIRONMENT", // Tội phạm về môi trường
+  "INVESTIGATIVE_EXPERIMENT", // Thực nghiệm điều tra
+  "SCENE_RECONSTRUCTION", // Dựng hiện trường
+  "OTHER", // Các loại hiện trường khác
+  "CHILD_RAPE", // Hiếp dâm trẻ em
+  "RESISTING_OFFICER", // Chống người thi hành công vụ
+  "DRUG", // Hiện trường về ma túy
+  "TNLĐ", // Tai nạn lao động
+] as const;
+
+export type CaseType = (typeof CASE_TYPES)[number];
+
+/** Hỗ trợ / Trực tiếp tiến hành */
+export type CaseInvolvement = "SUPPORT" | "DIRECT";
+
+export const CASE_INVOLVEMENT_LABEL: Record<CaseInvolvement, string> = {
+  SUPPORT: "Hỗ trợ",
+  DIRECT: "Trực tiếp",
+};
+
+/** Cán bộ làm hồ sơ: Biên bản KNHT / Sơ đồ HT / Bản ảnh */
+export interface IRecordOfficers {
+  report: ObjectId[];
+  diagram: ObjectId[];
+  photos: ObjectId[];
+}
 
 export type CaseProgress =
   | "DONE_HANDOVER"
@@ -24,16 +54,27 @@ export const CASE_PROGRESS_LABEL = {
   PENDING: "Đang chờ",
 };
 
-export const CASE_TYPE_LABEL = {
-  TNGT: "TNGT",
-  TNLĐ: "TNLĐ",
-  CYGTT: "CYGTT",
-  OTHER_DEATH: "Chết do NN khác",
-  DRUG: "Ma tuý",
-  RAPE: "Hiếp dâm",
+export const CASE_TYPE_LABEL: Record<CaseType, string> = {
   MURDER: "Giết người",
-  THEFT: "TCTS",
-  OTHER: "Hiện trường khác",
+  SUICIDE: "Tự tử",
+  OTHER_DEATH: "Chết nguyên nhân khác",
+  RAPE: "Hiếp dâm, cưỡng dâm",
+  CYGTT: "Cố ý gây thương tích",
+  ROBBERY: "Cướp tài sản",
+  SNATCHING: "Cướp giật",
+  THEFT: "Trộm cắp tài sản",
+  TNGT: "Tai nạn giao thông",
+  OTHER_ACCIDENT: "Tai nạn khác",
+  FIRE: "Cháy, nổ",
+  PROPERTY_DAMAGE: "Hủy hoại hoặc cố ý làm hư hỏng tài sản",
+  ENVIRONMENT: "Tội phạm về môi trường",
+  INVESTIGATIVE_EXPERIMENT: "Thực nghiệm điều tra",
+  SCENE_RECONSTRUCTION: "Dựng hiện trường",
+  OTHER: "Các loại hiện trường khác",
+  CHILD_RAPE: "Hiếp dâm trẻ em",
+  RESISTING_OFFICER: "Chống người thi hành công vụ",
+  DRUG: "Hiện trường về ma túy",
+  TNLĐ: "Tai nạn lao động",
 };
 
 export interface ICaseItem {
@@ -47,7 +88,15 @@ export interface ICaseItem {
 
   caseType: CaseType;
 
+  /** Hỗ trợ / Trực tiếp — vụ cũ để trống */
+  involvement?: CaseInvolvement | null;
+
+  /** Cán bộ làm hồ sơ */
+  recordOfficers?: IRecordOfficers;
+
   unit: string;
+  /** Địa bàn (phường/xã) */
+  ward?: string;
   note: string;
 
   progress: CaseProgress;

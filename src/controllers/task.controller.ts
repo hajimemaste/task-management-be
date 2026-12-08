@@ -7,8 +7,17 @@ import { ApiError } from "../utils/ApiError";
 // =======================
 
 export const createTask = async (req: Request, res: Response) => {
-  const { title, description, category, deadline, attachments, userIds } =
-    req.body;
+  const {
+    title,
+    description,
+    category,
+    deadline,
+    attachments,
+    userIds,
+    module,
+    level,
+    requestingUnit,
+  } = req.body;
 
   const userId = req.user!.id;
 
@@ -20,6 +29,9 @@ export const createTask = async (req: Request, res: Response) => {
     attachments,
     userIds,
     userId: userId.toString(),
+    module,
+    level,
+    requestingUnit,
   });
 
   res.json({ success: true, data });
@@ -116,12 +128,13 @@ export const cancelTask = async (req: Request, res: Response) => {
 export const getMyTasks = async (req: Request, res: Response) => {
   const userId = req.user!.id.toString();
 
-  const { month, year } = req.query;
+  const { month, year, module } = req.query;
 
   const data = await taskService.getMyTasks(
     userId,
     month ? Number(month) : undefined,
     year ? Number(year) : undefined,
+    taskService.parseModule(module),
   );
 
   res.json({ success: true, data });
@@ -132,11 +145,12 @@ export const getMyTasks = async (req: Request, res: Response) => {
 // =======================
 
 export const getAllTasks = async (req: Request, res: Response) => {
-  const { month, year } = req.query;
+  const { month, year, module } = req.query;
 
   const data = await taskService.getAllTasks(
     month ? Number(month) : undefined,
     year ? Number(year) : undefined,
+    taskService.parseModule(module),
   );
 
   res.json({ success: true, data });
@@ -147,20 +161,26 @@ export const getAllTasks = async (req: Request, res: Response) => {
 // =======================
 
 export const filterTasks = async (req: Request, res: Response) => {
-  const { status, category, userId, fromDate, toDate } = req.query;
+  const { status, category, userId, fromDate, toDate, module } = req.query;
 
   const data = await taskService.filterTasks({
     status: status as string,
     category: category as string,
     userId: userId as string,
-    fromDate: fromDate ? new Date(fromDate as string) : undefined,
-    toDate: toDate ? new Date(toDate as string) : undefined,
+    // service tự tách "YYYY-MM-DD" → giữ dạng chuỗi (trước đây truyền Date làm .split() lỗi 500)
+    fromDate: typeof fromDate === "string" && fromDate ? fromDate : undefined,
+    toDate: typeof toDate === "string" && toDate ? toDate : undefined,
+    module: taskService.parseModule(module),
   });
 
   res.json({ success: true, data });
 };
 
-export const getTaskDetailController = async (req: any, res: any) => {
+export const getTaskDetailController = async (
+  req: any,
+  res: any,
+  next: NextFunction,
+) => {
   try {
     const userId = req.user!.id.toString();
 
@@ -172,10 +192,9 @@ export const getTaskDetailController = async (req: any, res: any) => {
       success: true,
       data: task,
     });
-  } catch (err: any) {
-    res.status(err.status || 500).json({
-      message: err.message,
-    });
+  } catch (err) {
+    // để error middleware trả đúng statusCode của ApiError (403/404) thay vì luôn 500
+    next(err);
   }
 };
 
@@ -187,20 +206,31 @@ export const updateTaskController = async (
   try {
     const { taskId } = req.params;
 
-    const { title, description, category, deadline, attachments, userIds } =
-      req.body;
-
-    const userId = req.user?.id.toString();
-
-    const task = await taskService.updateTask({
-      taskId,
-      userId,
+    const {
       title,
       description,
       category,
       deadline,
       attachments,
       userIds,
+      level,
+      requestingUnit,
+    } = req.body;
+
+    const userId = req.user?.id.toString();
+
+    const task = await taskService.updateTask({
+      taskId,
+      userId,
+      role: req.user?.role,
+      title,
+      description,
+      category,
+      deadline,
+      attachments,
+      userIds,
+      level,
+      requestingUnit,
     });
 
     return res.status(200).json({

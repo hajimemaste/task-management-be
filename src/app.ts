@@ -10,6 +10,7 @@ import notificationRoutes from "./routes/notification.route";
 import professionalCaseRoutes from "./routes/professionalCase.route";
 import autopsyCaseRoutes from "./routes/autopsyCase.router";
 import taskRoutes from "./routes/task.route";
+import archiveRoutes from "./routes/archive.route";
 import errorMiddleware from "./middlewares/error.middleware";
 import { corsOptions } from "./configs/cors.config";
 
@@ -39,6 +40,8 @@ app.use("/api/professional-cases", professionalCaseRoutes);
 app.use("/api/autopsy-cases", autopsyCaseRoutes);
 // ✅ Task
 app.use("/api/tasks", taskRoutes);
+// ✅ Chốt sổ theo năm
+app.use("/api/archive", archiveRoutes);
 
 // ❗ Global error handling middleware
 app.use(errorMiddleware);
