@@ -282,6 +282,13 @@ export const markNotificationAsRead = async (id: string, userId: string) => {
   return Notification.findOneAndUpdate({ _id: id, userId }, { isRead: true });
 };
 
+// 🔹 Đánh dấu tất cả thông báo của mình là đã đọc (kể cả cái cũ ngoài 50 cái mới nhất)
+export const markAllNotificationsAsRead = async (userId: string) => {
+  const r = await Notification.updateMany({ userId, isRead: false }, { isRead: true });
+  emitToUsers([userId], "notification:unread", { count: 0 });
+  return r.modifiedCount;
+};
+
 // 🔹 Count unread
 export const countUnreadNotifications = async (userId: string) => {
   return Notification.countDocuments({

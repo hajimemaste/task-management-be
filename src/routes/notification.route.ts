@@ -19,6 +19,9 @@ router.get(
   notificationController.getUnreadCount,
 );
 
+// Đánh dấu tất cả là đã đọc
+router.patch("/read-all", authMiddleware, notificationController.markAllAsRead);
+
 // Mark 1 notification là đã đọc
 router.patch("/:id/read", authMiddleware, notificationController.markAsRead);
 

@@ -15,6 +15,11 @@ export const markAsRead = async (req: Request, res: Response) => {
   res.json({ success: true });
 };
 
+export const markAllAsRead = async (req: Request, res: Response) => {
+  const updated = await notificationService.markAllNotificationsAsRead(req.user!.id.toString());
+  res.json({ success: true, updated });
+};
+
 export const getUnreadCount = async (req: Request, res: Response) => {
   const userId = req.user!.id.toString();
 
