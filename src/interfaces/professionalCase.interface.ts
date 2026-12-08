@@ -86,8 +86,7 @@ export interface ICaseItem {
 
   officers: ObjectId[];
 
-  /** CaseType cố định hoặc mã loại thêm mới CUSTOM_n (catalog.service) */
-  caseType: CaseType | (string & {});
+  caseType: CaseType;
 
   /** Hỗ trợ / Trực tiếp — vụ cũ để trống */
   involvement?: CaseInvolvement | null;

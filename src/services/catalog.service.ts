@@ -4,10 +4,11 @@ import { isTestScope } from "../utils/requestContext";
 import { CASE_TYPES, CASE_TYPE_LABEL } from "../interfaces/professionalCase.interface";
 
 /**
- * DANH MỤC DÙNG CHUNG cho tab Chuyên môn và tab Số liệu CAX (2026-12):
+ * DANH MỤC của tab Số liệu CAX (2026-12):
  * - wards: danh sách phường/xã (mặc định 40 địa bàn theo file "SO LIEU KHAM NGHIEM HIEN TRUONG 2026")
- * - caseTypes: loại vụ THÊM MỚI ngoài 20 loại cố định (mã CUSTOM_n)
- * Thêm ở tab CAX → tab Chuyên môn dùng được ngay (đồng bộ).
+ *   — dùng chung với ô "Địa bàn" của tab Chuyên môn
+ * - caseTypes: loại vụ THÊM MỚI ngoài 20 loại cố định (mã CUSTOM_n) — CHỈ dùng trong tab CAX,
+ *   KHÔNG đồng bộ sang tab Chuyên môn (khách yêu cầu bỏ đồng bộ loại vụ 2026-12-08)
  */
 const KEY = "catalog";
 
@@ -71,18 +72,6 @@ const saveCatalog = async (c: Catalog, userId: string) => {
 export const allCaseTypes = async (): Promise<CatalogCaseType[]> => {
   const c = await getCatalog();
   return [...CASE_TYPES.map((code) => ({ code, label: CASE_TYPE_LABEL[code] as string })), ...c.caseTypes];
-};
-
-export const caseTypeLabel = async () => {
-  const list = await allCaseTypes();
-  return Object.fromEntries(list.map((t) => [t.code, t.label])) as Record<string, string>;
-};
-
-export const assertCaseType = async (code: unknown) => {
-  if (typeof code !== "string" || !code) throw new ApiError(400, "Thiếu loại vụ việc");
-  if ((CASE_TYPES as readonly string[]).includes(code)) return;
-  const c = await getCatalog();
-  if (!c.caseTypes.some((t) => t.code === code)) throw new ApiError(400, `Loại vụ việc không hợp lệ: ${code}`);
 };
 
 export const addWard = async (name: unknown, userId: string) => {

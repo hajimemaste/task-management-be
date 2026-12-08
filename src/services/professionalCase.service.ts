@@ -1,6 +1,8 @@
 import mongoose, { Types } from "mongoose";
 import { ProfessionalCase } from "../models/professionalCase.model";
 import {
+  CASE_TYPES,
+  CASE_TYPE_LABEL,
   CASE_INVOLVEMENT_LABEL,
   CASE_PROGRESS_LABEL,
   CaseInvolvement,
@@ -13,7 +15,16 @@ import { sendNotificationToMany } from "../services/notification.service";
 import ExcelJS from "exceljs";
 import { User } from "../models/user.model";
 import { assertEditable, assertOpenDate } from "./archive.service";
-import { assertCaseType, caseTypeLabel } from "./catalog.service";
+
+/**
+ * Tab Chuyên môn chỉ dùng 20 loại vụ cố định — loại vụ thêm mới ở tab Số liệu CAX KHÔNG đồng bộ sang đây
+ * (khách yêu cầu 2026-12-08). Model không dùng enum để bản ghi cũ (nếu có mã CUSTOM_n) vẫn lưu được.
+ */
+const assertCaseType = (code: unknown) => {
+  if (typeof code !== "string" || !(CASE_TYPES as readonly string[]).includes(code)) {
+    throw new ApiError(400, "Loại vụ việc không hợp lệ");
+  }
+};
 
 /** Field client được phép gửi khi thêm / sửa dòng (không có createdBy, completedAt, submissionDeadline...) */
 const ITEM_FIELDS = [
@@ -174,7 +185,7 @@ export const addCaseItem = async ({
   }
 
   await assertOpenDate(workDate);
-  await assertCaseType(data.caseType);
+  assertCaseType(data.caseType);
 
   if (!data.officers || !Array.isArray(data.officers)) {
     throw new ApiError(400, "Danh sách cán bộ không hợp lệ");
@@ -265,7 +276,7 @@ export const updateCaseItem = async ({
   userId: string;
 }) => {
   data = pickFields(data, ITEM_FIELDS) as Partial<ICaseItem>;
-  if (data.caseType !== undefined) await assertCaseType(data.caseType);
+  if (data.caseType !== undefined) assertCaseType(data.caseType);
 
   // =======================
   // 🔹 1. Tìm document chứa item
@@ -641,7 +652,6 @@ export const exportProfessionalExcel = async (id: string, res: any) => {
     throw new Error("ID không hợp lệ");
   }
 
-  const typeLabels = await caseTypeLabel();
   const caseItem = await ProfessionalCase.findById(id)
     .populate("mainContent.officers", "name") // 👈 lấy tên
     .populate("mainContent.recordOfficers.report", "name")
@@ -743,7 +753,7 @@ export const exportProfessionalExcel = async (id: string, res: any) => {
         .join(", "),
 
       note: item.note,
-      caseType: typeLabels[item.caseType] ?? item.caseType,
+      caseType: (CASE_TYPE_LABEL as Record<string, string>)[item.caseType] ?? item.caseType,
       unit: item.unit,
       ward: item.ward || "",
       progress: CASE_PROGRESS_LABEL[item.progress as CaseProgress],

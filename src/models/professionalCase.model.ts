@@ -31,8 +31,8 @@ const CaseItemSchema = new Schema(
       },
     ],
 
-    // 20 loại cố định (CASE_TYPES) + loại thêm mới (CUSTOM_n, danh mục dùng chung với tab CAX)
-    // → kiểm tra trong service bằng assertCaseType, không dùng enum
+    // 20 loại cố định (CASE_TYPES) — kiểm tra trong service (assertCaseType), không dùng enum
+    // để bản ghi cũ lỡ mang mã CUSTOM_n (bản 2026-12-08 từng đồng bộ loại vụ với CAX) vẫn lưu được
     caseType: {
       type: String,
       required: true,
