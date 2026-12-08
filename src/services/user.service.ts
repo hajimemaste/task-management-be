@@ -86,7 +86,8 @@ export const getActiveUsersService = async () => {
     .sort({ createdAt: -1 })
     .lean();
 
-  return users;
+  // isMaster: web loại tài khoản master khỏi danh sách chọn cán bộ (admin khác vẫn được chọn)
+  return users.map((u) => ({ ...u, isMaster: u.role === "admin" && isMasterEmail(u.email) }));
 };
 
 export const getUserProfileService = async (userId: string) => {
@@ -378,7 +379,7 @@ export const getFullStatisticsAggregate = async (
   // =====================
   // Tài khoản dev/test không nằm trong thống kê thật (và ngược lại)
   const users = await User.find({ status: { $ne: "disabled" }, ...userScopeFilter() })
-    .select("_id name role avatar")
+    .select("_id name role avatar email")
     .lean();
 
   const caseMap = new Map(
@@ -405,6 +406,8 @@ export const getFullStatisticsAggregate = async (
       name: user.name,
       role: user.role,
       avatar: user.avatar,
+      // Thống kê tính mọi tài khoản trừ master (web lọc theo cờ này)
+      isMaster: user.role === "admin" && isMasterEmail(user.email),
 
       tongQuan: {
         thamGiaVuViec: caseData.thamGiaVuViec || 0,

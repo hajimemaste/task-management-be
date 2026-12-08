@@ -1,4 +1,5 @@
 import mongoose, { Types } from "mongoose";
+import { assertNotMaster } from "../utils/master";
 import { AutopsyCase } from "../models/autopsyCase.model";
 import {
   AUTOPSY_FORM_LABEL,
@@ -169,6 +170,7 @@ export const addCaseItem = async ({
     throw new ApiError(400, "Danh sách cán bộ không hợp lệ");
   }
   data.officers = data.officers || [];
+  await assertNotMaster(data.officers);
   if (!data.officers.length && !data.participants?.trim()) {
     throw new ApiError(400, "Cần ít nhất 1 người ký biên bản");
   }
@@ -254,6 +256,7 @@ export const updateCaseItem = async ({
 
   // Năm đã chốt sổ: chỉ biên bản còn thiếu hồ sơ thanh toán mới được sửa tiếp
   await assertEditable(oldItem.executionDate, { unfinished: missingPaymentDocs(oldItem) });
+  await assertNotMaster(Array.isArray(data.officers) ? data.officers : [], oldItem.officers || []);
   if (
     data.executionDate &&
     new Date(data.executionDate).getTime() !== new Date(oldItem.executionDate).getTime()

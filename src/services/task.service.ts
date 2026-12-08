@@ -1,4 +1,5 @@
 import { Types } from "mongoose";
+import { assertNotMaster } from "../utils/master";
 import { Task } from "../models/task.model";
 import { ApiError } from "../utils/ApiError";
 import { sendNotificationToMany } from "./notification.service";
@@ -85,6 +86,7 @@ export const createTask = async ({
   if (!userIds?.length) {
     throw new ApiError(400, "Phải chọn ít nhất 1 người");
   }
+  await assertNotMaster(userIds);
 
   if (!title || !title.trim()) {
     throw new ApiError(400, "Tên nhiệm vụ không được để trống");
@@ -643,6 +645,8 @@ export const updateTask = async ({
   if (cleanTitle.length > 200) {
     throw new ApiError(400, "Tên nhiệm vụ tối đa 200 ký tự");
   }
+
+  await assertNotMaster(userIds, task.assignments.map((a) => a.userId));
 
   const existed = await Task.findOne({
     _id: { $ne: taskId },

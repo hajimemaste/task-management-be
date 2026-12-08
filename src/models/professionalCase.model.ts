@@ -1,6 +1,6 @@
 import mongoose, { Schema } from "mongoose";
 import { testScopePlugin } from "../plugins/testScope.plugin";
-import { IProfessionalCase } from "../interfaces/professionalCase.interface";
+import { IProfessionalCase, PROCEDURES } from "../interfaces/professionalCase.interface";
 
 const officerRefs = {
   type: [{ type: Schema.Types.ObjectId, ref: "User" }],
@@ -36,6 +36,12 @@ const CaseItemSchema = new Schema(
     caseType: {
       type: String,
       required: true,
+    },
+
+    // Thủ tục thực hiện (tích chọn nhiều): thực nghiệm điều tra, dựng lại hiện trường, khám xét…
+    procedures: {
+      type: [{ type: String, enum: PROCEDURES }],
+      default: [],
     },
 
     // Hỗ trợ / Trực tiếp tiến hành (vụ cũ để trống)

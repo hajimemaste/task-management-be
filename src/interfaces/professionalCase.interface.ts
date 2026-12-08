@@ -26,6 +26,30 @@ export const CASE_TYPES = [
 
 export type CaseType = (typeof CASE_TYPES)[number];
 
+/**
+ * Thủ tục thực hiện (tích chọn nhiều) — khách yêu cầu tách "Thực nghiệm điều tra", "Dựng hiện trường"
+ * khỏi Loại vụ thành trường riêng. Hai mã loại vụ cũ vẫn giữ trong CASE_TYPES cho dữ liệu cũ / mẫu CAX.
+ */
+export const PROCEDURES = [
+  "INVESTIGATIVE_EXPERIMENT", // Thực nghiệm điều tra
+  "SCENE_RECONSTRUCTION", // Dựng lại hiện trường
+  "SCENE_IDENTIFICATION", // Xác định hiện trường
+  "SEARCH", // Khám xét
+  "IDENTIFICATION", // Nhận dạng
+  "OTHER", // Thủ tục khác
+] as const;
+
+export type Procedure = (typeof PROCEDURES)[number];
+
+export const PROCEDURE_LABEL: Record<Procedure, string> = {
+  INVESTIGATIVE_EXPERIMENT: "Thực nghiệm điều tra",
+  SCENE_RECONSTRUCTION: "Dựng lại hiện trường",
+  SCENE_IDENTIFICATION: "Xác định hiện trường",
+  SEARCH: "Khám xét",
+  IDENTIFICATION: "Nhận dạng",
+  OTHER: "Thủ tục khác",
+};
+
 /** Hỗ trợ / Trực tiếp tiến hành */
 export type CaseInvolvement = "SUPPORT" | "DIRECT";
 
@@ -87,6 +111,9 @@ export interface ICaseItem {
   officers: ObjectId[];
 
   caseType: CaseType;
+
+  /** Thủ tục thực hiện (tích chọn nhiều) */
+  procedures?: Procedure[];
 
   /** Hỗ trợ / Trực tiếp — vụ cũ để trống */
   involvement?: CaseInvolvement | null;

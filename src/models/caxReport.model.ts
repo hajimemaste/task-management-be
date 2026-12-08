@@ -27,6 +27,8 @@ export interface ICaxReport {
   /** Loại vụ (dòng) và phường/xã (cột) dùng trong mẫu của năm, đúng thứ tự hiển thị */
   caseTypes: string[];
   wards: string[];
+  /** Phường/xã đã có cán bộ KTHS — tô đỏ cột trên bảng tổng */
+  ktWards: string[];
   months: ICaxMonth[];
   updatedBy?: mongoose.Types.ObjectId;
   isTest?: boolean;
@@ -59,6 +61,7 @@ const CaxReportSchema = new Schema<ICaxReport>(
     title: { type: String, default: "", trim: true, maxlength: 200 },
     caseTypes: { type: [String], default: [] },
     wards: { type: [String], default: [] },
+    ktWards: { type: [String], default: [] },
     months: { type: [MonthSchema], default: [] },
     updatedBy: { type: Schema.Types.ObjectId, ref: "User" },
   },

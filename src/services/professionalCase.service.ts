@@ -1,4 +1,5 @@
 import mongoose, { Types } from "mongoose";
+import { assertNotMaster } from "../utils/master";
 import { ProfessionalCase } from "../models/professionalCase.model";
 import {
   CASE_TYPES,
@@ -8,6 +9,9 @@ import {
   CaseInvolvement,
   CaseProgress,
   ICaseItem,
+  PROCEDURES,
+  PROCEDURE_LABEL,
+  Procedure,
 } from "../interfaces/professionalCase.interface";
 import { ApiError } from "../utils/ApiError";
 import { pickFields } from "../utils/pick";
@@ -26,6 +30,15 @@ const assertCaseType = (code: unknown) => {
   }
 };
 
+/** Thủ tục thực hiện: mảng mã hợp lệ, bỏ trùng */
+const normalizeProcedures = (v: unknown): Procedure[] => {
+  if (v === null) return [];
+  if (!Array.isArray(v) || v.some((x) => !(PROCEDURES as readonly string[]).includes(x))) {
+    throw new ApiError(400, "Thủ tục thực hiện không hợp lệ");
+  }
+  return [...new Set(v as Procedure[])];
+};
+
 /** Field client được phép gửi khi thêm / sửa dòng (không có createdBy, completedAt, submissionDeadline...) */
 const ITEM_FIELDS = [
   "workDate",
@@ -33,6 +46,7 @@ const ITEM_FIELDS = [
   "traces",
   "officers",
   "caseType",
+  "procedures",
   "involvement",
   "recordOfficers",
   "unit",
@@ -186,10 +200,17 @@ export const addCaseItem = async ({
 
   await assertOpenDate(workDate);
   assertCaseType(data.caseType);
+  if (data.procedures !== undefined) data.procedures = normalizeProcedures(data.procedures);
 
   if (!data.officers || !Array.isArray(data.officers)) {
     throw new ApiError(400, "Danh sách cán bộ không hợp lệ");
   }
+  await assertNotMaster([
+    ...data.officers,
+    ...(data.recordOfficers?.report || []),
+    ...(data.recordOfficers?.diagram || []),
+    ...(data.recordOfficers?.photos || []),
+  ]);
 
   // =======================
   // 🔹 1. Lấy hồ sơ tháng
@@ -277,6 +298,7 @@ export const updateCaseItem = async ({
 }) => {
   data = pickFields(data, ITEM_FIELDS) as Partial<ICaseItem>;
   if (data.caseType !== undefined) assertCaseType(data.caseType);
+  if (data.procedures !== undefined) data.procedures = normalizeProcedures(data.procedures);
 
   // =======================
   // 🔹 1. Tìm document chứa item
@@ -304,6 +326,20 @@ export const updateCaseItem = async ({
 
   // Năm đã chốt sổ: chỉ hồ sơ còn "Đang chờ" mới được sửa tiếp
   await assertEditable(oldItem.workDate, { unfinished: oldItem.progress === "PENDING" });
+  await assertNotMaster(
+    [
+      ...(Array.isArray(data.officers) ? data.officers : []),
+      ...(data.recordOfficers?.report || []),
+      ...(data.recordOfficers?.diagram || []),
+      ...(data.recordOfficers?.photos || []),
+    ],
+    [
+      ...(oldItem.officers || []),
+      ...(oldItem.recordOfficers?.report || []),
+      ...(oldItem.recordOfficers?.diagram || []),
+      ...(oldItem.recordOfficers?.photos || []),
+    ],
+  );
   if (data.workDate && new Date(data.workDate).getTime() !== new Date(oldItem.workDate).getTime()) {
     await assertOpenDate(data.workDate);
   }
@@ -678,6 +714,7 @@ export const exportProfessionalExcel = async (id: string, res: any) => {
     { header: "CÁN BỘ THỰC HIỆN", key: "officers", width: 30 },
     { header: "GHI CHÚ", key: "note", width: 25 },
     { header: "LOẠI VỤ VIỆC", key: "caseType", width: 15 },
+    { header: "THỦ TỤC THỰC HIỆN", key: "procedures", width: 26 },
     { header: "ĐƠN VỊ", key: "unit", width: 20 },
     { header: "ĐỊA BÀN", key: "ward", width: 20 },
     { header: "TIẾN ĐỘ", key: "progress", width: 20 },
@@ -754,6 +791,7 @@ export const exportProfessionalExcel = async (id: string, res: any) => {
 
       note: item.note,
       caseType: (CASE_TYPE_LABEL as Record<string, string>)[item.caseType] ?? item.caseType,
+      procedures: ((item.procedures || []) as Procedure[]).map((p) => PROCEDURE_LABEL[p] ?? p).join(", "),
       unit: item.unit,
       ward: item.ward || "",
       progress: CASE_PROGRESS_LABEL[item.progress as CaseProgress],

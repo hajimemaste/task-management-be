@@ -47,6 +47,11 @@ router.post("/:year/upload", authMiddleware, requireAdmin, async (req, res) => {
   res.json({ success: true, data, message: "Đã cập nhật số liệu" });
 });
 
+router.patch("/:year/months/:month/cells", authMiddleware, requireAdmin, async (req, res) => {
+  const data = await cax.setCells(Number(req.params.year), Number(req.params.month), req.body || {}, uid(req));
+  res.json({ success: true, data, message: `Đã lưu số liệu tháng ${req.params.month}` });
+});
+
 router.delete("/:year/months/:month", authMiddleware, requireAdmin, async (req, res) => {
   const data = await cax.clearMonth(Number(req.params.year), Number(req.params.month), uid(req));
   res.json({ success: true, data, message: `Đã xoá số liệu tháng ${req.params.month}` });

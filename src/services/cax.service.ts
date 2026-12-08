@@ -43,6 +43,7 @@ export const getReport = async (year: number) => {
     title: defaultTitle(year),
     caseTypes: typeList.map((t) => t.code),
     wards: catalog.wards,
+    ktWards: [] as string[],
     months: [],
     exists: false,
   };
@@ -72,7 +73,7 @@ const getOrCreate = async (year: number, userId: string) => {
 /** Chọn loại vụ / phường/xã (thứ tự) và tên của mẫu năm */
 export const saveConfig = async (
   year: number,
-  body: { title?: unknown; caseTypes?: unknown; wards?: unknown },
+  body: { title?: unknown; caseTypes?: unknown; wards?: unknown; ktWards?: unknown },
   userId: string,
 ) => {
   assertYear(year);
@@ -84,6 +85,16 @@ export const saveConfig = async (
   }
   if (body.caseTypes !== undefined) doc.caseTypes = uniqueList(body.caseTypes, valid.types, "loại vụ");
   if (body.wards !== undefined) doc.wards = uniqueList(body.wards, valid.wards, "phường/xã");
+  if (body.ktWards !== undefined) {
+    if (!Array.isArray(body.ktWards)) throw new ApiError(400, "Danh sách phường/xã có cán bộ KTHS không hợp lệ");
+    const kt: string[] = [];
+    for (const raw of body.ktWards) {
+      const w = String(raw ?? "").trim();
+      if (!valid.wards.has(w)) throw new ApiError(400, `Phường/xã không có trong danh mục: ${w}`);
+      if (!kt.includes(w)) kt.push(w);
+    }
+    doc.ktWards = kt;
+  }
   doc.updatedBy = userId as never;
   await doc.save();
   return getReport(year);
@@ -162,6 +173,51 @@ export const clearMonth = async (year: number, month: number, userId: string) =>
   if (!doc) throw new ApiError(404, `Chưa có số liệu năm ${year}`);
   doc.months = doc.months.filter((m) => m.month !== month) as typeof doc.months;
   doc.updatedBy = userId as never;
+  await doc.save();
+  return getReport(year);
+};
+
+/**
+ * Nhập tay trên bảng (web): ghi đè từng ô của 1 tháng (n = 0 → xoá ô) và/hoặc sửa ghi chú tháng.
+ * Tháng chưa có số liệu → tạo mới (không có tên tệp).
+ */
+export const setCells = async (year: number, month: number, body: { cells?: unknown; notes?: unknown }, userId: string) => {
+  assertYear(year);
+  if (!Number.isInteger(month) || month < 1 || month > 12) throw new ApiError(400, "Tháng không hợp lệ");
+  const cellsIn = body.cells === undefined ? [] : body.cells;
+  if (!Array.isArray(cellsIn)) throw new ApiError(400, "Dữ liệu ô không hợp lệ");
+  if (body.notes !== undefined && typeof body.notes !== "string") throw new ApiError(400, "Ghi chú không hợp lệ");
+  if (!cellsIn.length && body.notes === undefined) throw new ApiError(400, "Không có thay đổi nào");
+  if (cellsIn.length > 5000) throw new ApiError(400, "Quá nhiều ô trong một lần lưu");
+
+  const valid = await loadValid();
+  const doc = await getOrCreate(year, userId);
+  let entry = doc.months.find((m) => m.month === month);
+  if (!entry) {
+    doc.months.push({ month, cells: [], notes: "", fileName: "" });
+    entry = doc.months.find((m) => m.month === month)!;
+  }
+
+  const cells = new Map(entry.cells.map((c) => [`${c.t}|${c.w}`, { w: c.w, t: c.t, n: c.n }]));
+  for (const c of cellsIn as ICaxCell[]) {
+    const n = Number(c?.n);
+    if (!valid.wards.has(c?.w)) throw new ApiError(400, `Phường/xã không có trong danh mục: ${c?.w}`);
+    if (!valid.types.has(c?.t)) throw new ApiError(400, `Loại vụ không có trong danh mục: ${c?.t}`);
+    if (!Number.isInteger(n) || n < 0 || n > MAX_CELL) throw new ApiError(400, `Số vụ không hợp lệ (${c?.n})`);
+    const key = `${c.t}|${c.w}`;
+    if (n === 0) cells.delete(key);
+    else cells.set(key, { w: c.w, t: c.t, n });
+    if (n > 0 && !doc.caseTypes.includes(c.t)) doc.caseTypes.push(c.t);
+    if (n > 0 && !doc.wards.includes(c.w)) doc.wards.push(c.w);
+  }
+
+  entry.cells = [...cells.values()];
+  if (typeof body.notes === "string") entry.notes = body.notes.trim().slice(0, 5000);
+  entry.uploadedBy = userId as never;
+  entry.uploadedAt = new Date();
+  doc.months.sort((a, b) => a.month - b.month);
+  doc.updatedBy = userId as never;
+  doc.markModified("months");
   await doc.save();
   return getReport(year);
 };
