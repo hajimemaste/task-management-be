@@ -11,6 +11,7 @@ import professionalCaseRoutes from "./routes/professionalCase.route";
 import autopsyCaseRoutes from "./routes/autopsyCase.router";
 import taskRoutes from "./routes/task.route";
 import archiveRoutes from "./routes/archive.route";
+import caxRoutes from "./routes/cax.route";
 import errorMiddleware from "./middlewares/error.middleware";
 import { corsOptions } from "./configs/cors.config";
 
@@ -18,7 +19,8 @@ const app = express();
 const server = http.createServer(app);
 
 app.use(cors(corsOptions));
-app.use(express.json());
+// 2mb: tải số liệu CAX cả năm (12 tháng × ~800 ô)
+app.use(express.json({ limit: "2mb" }));
 
 initSocket(server);
 
@@ -42,6 +44,8 @@ app.use("/api/autopsy-cases", autopsyCaseRoutes);
 app.use("/api/tasks", taskRoutes);
 // ✅ Chốt sổ theo năm
 app.use("/api/archive", archiveRoutes);
+
+app.use("/api/cax", caxRoutes);
 
 // ❗ Global error handling middleware
 app.use(errorMiddleware);

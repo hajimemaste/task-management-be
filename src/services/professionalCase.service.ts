@@ -3,10 +3,8 @@ import { ProfessionalCase } from "../models/professionalCase.model";
 import {
   CASE_INVOLVEMENT_LABEL,
   CASE_PROGRESS_LABEL,
-  CASE_TYPE_LABEL,
   CaseInvolvement,
   CaseProgress,
-  CaseType,
   ICaseItem,
 } from "../interfaces/professionalCase.interface";
 import { ApiError } from "../utils/ApiError";
@@ -15,6 +13,7 @@ import { sendNotificationToMany } from "../services/notification.service";
 import ExcelJS from "exceljs";
 import { User } from "../models/user.model";
 import { assertEditable, assertOpenDate } from "./archive.service";
+import { assertCaseType, caseTypeLabel } from "./catalog.service";
 
 /** Field client được phép gửi khi thêm / sửa dòng (không có createdBy, completedAt, submissionDeadline...) */
 const ITEM_FIELDS = [
@@ -175,6 +174,7 @@ export const addCaseItem = async ({
   }
 
   await assertOpenDate(workDate);
+  await assertCaseType(data.caseType);
 
   if (!data.officers || !Array.isArray(data.officers)) {
     throw new ApiError(400, "Danh sách cán bộ không hợp lệ");
@@ -265,6 +265,7 @@ export const updateCaseItem = async ({
   userId: string;
 }) => {
   data = pickFields(data, ITEM_FIELDS) as Partial<ICaseItem>;
+  if (data.caseType !== undefined) await assertCaseType(data.caseType);
 
   // =======================
   // 🔹 1. Tìm document chứa item
@@ -640,6 +641,7 @@ export const exportProfessionalExcel = async (id: string, res: any) => {
     throw new Error("ID không hợp lệ");
   }
 
+  const typeLabels = await caseTypeLabel();
   const caseItem = await ProfessionalCase.findById(id)
     .populate("mainContent.officers", "name") // 👈 lấy tên
     .populate("mainContent.recordOfficers.report", "name")
@@ -741,7 +743,7 @@ export const exportProfessionalExcel = async (id: string, res: any) => {
         .join(", "),
 
       note: item.note,
-      caseType: CASE_TYPE_LABEL[item.caseType as CaseType],
+      caseType: typeLabels[item.caseType] ?? item.caseType,
       unit: item.unit,
       ward: item.ward || "",
       progress: CASE_PROGRESS_LABEL[item.progress as CaseProgress],

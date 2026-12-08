@@ -1,9 +1,6 @@
 import mongoose, { Schema } from "mongoose";
 import { testScopePlugin } from "../plugins/testScope.plugin";
-import {
-  CASE_TYPES,
-  IProfessionalCase,
-} from "../interfaces/professionalCase.interface";
+import { IProfessionalCase } from "../interfaces/professionalCase.interface";
 
 const officerRefs = {
   type: [{ type: Schema.Types.ObjectId, ref: "User" }],
@@ -34,9 +31,10 @@ const CaseItemSchema = new Schema(
       },
     ],
 
+    // 20 loại cố định (CASE_TYPES) + loại thêm mới (CUSTOM_n, danh mục dùng chung với tab CAX)
+    // → kiểm tra trong service bằng assertCaseType, không dùng enum
     caseType: {
       type: String,
-      enum: CASE_TYPES,
       required: true,
     },
 
