@@ -754,7 +754,7 @@ export const getDashboardData = async (userId: string, role: string) => {
   })
     .sort({ deadline: 1 })
     .limit(5)
-    .select("title deadline status assignments")
+    .select("title deadline status assignments module")
     .populate("assignments.userId", "name") // 🔥 admin cần biết ai
     .lean();
 
@@ -767,7 +767,7 @@ export const getDashboardData = async (userId: string, role: string) => {
     status: "PENDING_APPROVAL",
   })
     .sort({ updatedAt: -1 })
-    .select("title deadline status assignments")
+    .select("title deadline status assignments module")
     .populate("assignments.userId", "name")
     .lean();
 
