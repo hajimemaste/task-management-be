@@ -746,6 +746,50 @@ export const getDashboardData = async (userId: string, role: string) => {
   });
 
   // =====================
+  // 📊 THEO MẢNG: Tham mưu (TM, task cũ không có module) / Giám định (GD) + KNHT (Chuyên môn)
+  // Cán bộ: chỉ việc được giao / lượt KNHT có tên mình; admin, master, dev: toàn đơn vị.
+  // =====================
+  const [byModule, knhtAgg] = await Promise.all([
+    Task.aggregate([
+      { $match: { ...taskFilter, status: { $ne: "CANCELLED" } } },
+      {
+        $group: {
+          _id: { $cond: [{ $eq: ["$module", "GD"] }, "GD", "TM"] },
+          total: { $sum: 1 },
+          completed: { $sum: { $cond: [{ $eq: ["$status", "COMPLETED"] }, 1, 0] } },
+        },
+      },
+    ]),
+    ProfessionalCase.aggregate([
+      { $unwind: "$mainContent" },
+      ...(isAdmin
+        ? []
+        : [{ $match: { "mainContent.officers": new Types.ObjectId(userId) } }]),
+      {
+        $group: {
+          _id: null,
+          total: { $sum: 1 },
+          done: {
+            $sum: {
+              $cond: [
+                {
+                  $in: [
+                    "$mainContent.progress",
+                    ["DONE_HANDOVER", "DONE_CONTACTED", "DONE_NOT_CONTACTED"],
+                  ],
+                },
+                1,
+                0,
+              ],
+            },
+          },
+        },
+      },
+    ]),
+  ]);
+  const mod = (k: "TM" | "GD") => byModule.find((x) => x._id === k);
+
+  // =====================
   // 🔥 URGENT TASKS
   // =====================
   const urgentTasks = await Task.find({
@@ -839,6 +883,12 @@ export const getDashboardData = async (userId: string, role: string) => {
       completedTask,
       pendingTask,
       overdueTask,
+      tmTask: mod("TM")?.total || 0,
+      tmCompleted: mod("TM")?.completed || 0,
+      gdTask: mod("GD")?.total || 0,
+      gdCompleted: mod("GD")?.completed || 0,
+      knhtTotal: knhtAgg[0]?.total || 0,
+      knhtDone: knhtAgg[0]?.done || 0,
     },
 
     urgentTasks,
