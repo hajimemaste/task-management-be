@@ -6,6 +6,7 @@ import { initSocket } from "./socket";
 
 import authRoutes from "./routes/auth.route";
 import userRoutes from "./routes/user.route";
+import devRoutes from "./routes/dev.route";
 import dropboxRoutes from "./routes/dropbox.route";
 import notificationRoutes from "./routes/notification.route";
 import professionalCaseRoutes from "./routes/professionalCase.route";
@@ -35,6 +36,8 @@ app.get("/", (req: Request, res: Response) => {
 app.use("/api/auth", authRoutes);
 // ✅ User
 app.use("/api/user", userRoutes);
+
+app.use("/api/dev", devRoutes);
 // ✅ Dropbox
 app.use("/api/dropbox", dropboxRoutes);
 // ✅ Notification
