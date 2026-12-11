@@ -7,6 +7,7 @@ import admin from "../configs/firebase.config";
 import { generateOTP } from "../utils/otp.util";
 import { isMasterEmail } from "../utils/master";
 import { invalidateAccountCache } from "../middlewares/auth.middleware";
+import { deleteFile } from "../utils/firebase.utils";
 import {
   sendApproveAccountEmail,
   sendOTPEmail,
@@ -463,6 +464,10 @@ export const enableUserService = async (userId: string, actorEmail?: string) => 
     throw new ApiError(400, "User không ở trạng thái bị khoá");
   }
 
+  if (user.deletedAt) {
+    throw new ApiError(400, "Tài khoản đã bị người dùng xoá, không thể kích hoạt lại");
+  }
+
   user.status = "approved";
 
   await user.save();
@@ -737,4 +742,92 @@ export const changePasswordService = async (
   return {
     message: "Đổi mật khẩu thành công",
   };
+};
+
+// ========================= SELF DELETE ACCOUNT =========================
+
+/**
+ * Người dùng tự xoá tài khoản (yêu cầu App Store 5.1.1(v)).
+ * Không xoá bản ghi để công việc / hồ sơ của đơn vị vẫn giữ liên kết,
+ * nhưng toàn bộ thông tin cá nhân bị ẩn danh và tài khoản không thể đăng nhập lại.
+ */
+export const deleteMyAccountService = async (userId: string, password?: unknown) => {
+  const user = await User.findById(userId);
+
+  if (!user || user.deletedAt) {
+    throw new ApiError(404, "Tài khoản không tồn tại");
+  }
+
+  if (isMasterEmail(user.email)) {
+    throw new ApiError(403, "Không thể xoá tài khoản quản trị gốc");
+  }
+
+  if (user.role === "admin") {
+    const otherAdmins = await User.countDocuments({
+      _id: { $ne: user._id },
+      role: "admin",
+      status: "approved",
+    });
+    if (otherAdmins === 0) {
+      throw new ApiError(400, "Bạn là quản trị viên duy nhất, hãy chuyển quyền cho người khác trước khi xoá tài khoản");
+    }
+  }
+
+  // Tài khoản có mật khẩu phải xác nhận lại mật khẩu
+  if (user.password) {
+    if (typeof password !== "string" || !password) {
+      throw new ApiError(400, "Vui lòng nhập mật khẩu để xác nhận");
+    }
+    const isMatch = await bcrypt.compare(password, user.password);
+    if (!isMatch) {
+      throw new ApiError(400, "Mật khẩu không đúng");
+    }
+  }
+
+  if (user.avatar?.public_id) {
+    try {
+      await deleteFile(user.avatar.public_id);
+    } catch (error) {
+      console.error("Delete avatar error:", error);
+    }
+  }
+
+  if (user.firebaseUid) {
+    try {
+      await admin.auth().deleteUser(user.firebaseUid);
+    } catch (error) {
+      console.error("Delete Firebase user error:", error);
+    }
+  }
+
+  await User.updateOne(
+    { _id: user._id },
+    {
+      $set: {
+        name: "Tài khoản đã xoá",
+        email: `deleted-${user._id}@deleted.local`,
+        status: "disabled",
+        fcmTokens: [],
+        isEmailVerified: false,
+        deletedAt: new Date(),
+      },
+      $unset: {
+        password: 1,
+        firebaseUid: 1,
+        avatar: 1,
+        gender: 1,
+        dateOfBirth: 1,
+        phoneNumber: 1,
+        position: 1,
+        rank: 1,
+        otp: 1,
+        otpExpiredAt: 1,
+        resetPasswordOtp: 1,
+        resetPasswordOtpExpiredAt: 1,
+      },
+    },
+  );
+  invalidateAccountCache(userId);
+
+  return { message: "Đã xoá tài khoản" };
 };

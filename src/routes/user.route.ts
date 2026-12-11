@@ -15,6 +15,9 @@ router.patch(
   userController.updateProfileController,
 );
 
+// 🗑️ Người dùng tự xoá tài khoản (cần mật khẩu nếu tài khoản có mật khẩu)
+router.delete("/account", authMiddleware, userController.deleteMyAccountController);
+
 // 👥 Lấy danh sách user đang hoạt động (status = approved, không gồm admin)
 router.get(
   "/active-users",

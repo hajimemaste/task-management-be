@@ -14,7 +14,7 @@ import {
 import * as taskService from "../services/task.service";
 import * as professionalService from "../services/professionalCase.service";
 import * as autopsyService from "../services/autopsyCase.service";
-import { getUsersByStatusService } from "../services/auth.service";
+import { deleteMyAccountService, getUsersByStatusService } from "../services/auth.service";
 
 /**
  * ✏️ Cập nhật profile
@@ -255,5 +255,21 @@ export const getDashboardController = async (req: Request, res: Response) => {
       success: false,
       message: "Get dashboard failed",
     });
+  }
+};
+
+/**
+ * 🗑️ Người dùng tự xoá tài khoản của mình
+ */
+export const deleteMyAccountController = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) => {
+  try {
+    const result = await deleteMyAccountService(req.user!.id.toString(), req.body?.password);
+    res.status(200).json(result);
+  } catch (error) {
+    next(error);
   }
 };

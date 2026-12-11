@@ -106,6 +106,11 @@ const userSchema = new Schema<IUser>(
     approvedAt: {
       type: Date,
     },
+
+    // Người dùng tự xoá tài khoản: thông tin cá nhân đã được ẩn danh
+    deletedAt: {
+      type: Date,
+    },
   },
   {
     timestamps: true,

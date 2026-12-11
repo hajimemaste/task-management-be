@@ -35,6 +35,7 @@ export interface IUser extends Document {
 
   approvedBy?: string;
   approvedAt?: Date;
+  deletedAt?: Date;
 
   createdAt?: Date;
   updatedAt?: Date;
