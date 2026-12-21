@@ -102,21 +102,32 @@ export const saveConfig = async (
 
 interface UploadMonth {
   month: number;
+  week?: number;
   cells: ICaxCell[];
   notes?: string;
   fileName?: string;
 }
 
+const parseWeek = (raw: unknown): number => {
+  if (raw === undefined || raw === null || raw === "") return 0;
+  const w = Number(raw);
+  if (!Number.isInteger(w) || w < 0 || w > 4) throw new ApiError(400, `Tuần không hợp lệ (1–4): ${String(raw)}`);
+  return w;
+};
+
+const sortMonths = (months: { month: number; week?: number }[]) =>
+  months.sort((a, b) => a.month - b.month || (a.week || 0) - (b.week || 0));
+
 /**
  * Lưu số liệu đọc từ file mẫu (web đọc Excel, gửi lên dạng ô).
  * - mode "merge" (mặc định): chỉ ghi đè ô có số trong file — tải lần lượt file của từng xã được
- * - mode "replace": thay toàn bộ số liệu các tháng có trong file
+ * - mode "replace": thay toàn bộ số liệu các tháng/tuần có trong file
  */
 export const uploadMonths = async (year: number, body: { months?: unknown; mode?: unknown }, userId: string) => {
   assertYear(year);
   const mode = body.mode === "replace" ? "replace" : "merge";
   if (!Array.isArray(body.months) || !body.months.length) throw new ApiError(400, "File không có số liệu tháng nào");
-  if (body.months.length > 12) throw new ApiError(400, "Tối đa 12 tháng");
+  if (body.months.length > 60) throw new ApiError(400, "Tối đa 60 mục trong một lần tải");
 
   const valid = await loadValid();
   const doc = await getOrCreate(year, userId);
@@ -124,6 +135,7 @@ export const uploadMonths = async (year: number, body: { months?: unknown; mode?
 
   for (const raw of body.months as UploadMonth[]) {
     const month = Number(raw?.month);
+    const week = parseWeek(raw?.week);
     if (!Number.isInteger(month) || month < 1 || month > 12) throw new ApiError(400, `Tháng không hợp lệ: ${raw?.month}`);
     if (!Array.isArray(raw.cells)) throw new ApiError(400, `Tháng ${month}: dữ liệu ô không hợp lệ`);
 
@@ -141,10 +153,10 @@ export const uploadMonths = async (year: number, body: { months?: unknown; mode?
 
     const notes = typeof raw.notes === "string" ? raw.notes.trim().slice(0, 5000) : "";
     const fileName = typeof raw.fileName === "string" ? raw.fileName.slice(0, 200) : "";
-    const existing = doc.months.find((m) => m.month === month);
+    const existing = doc.months.find((m) => m.month === month && (m.week || 0) === week);
 
     if (!existing || mode === "replace") {
-      const entry = { month, cells: [...incoming.values()], notes, fileName, uploadedBy: userId as never, uploadedAt: now };
+      const entry = { month, week, cells: [...incoming.values()], notes, fileName, uploadedBy: userId as never, uploadedAt: now };
       if (existing) Object.assign(existing, entry);
       else doc.months.push(entry);
       continue;
@@ -159,31 +171,41 @@ export const uploadMonths = async (year: number, body: { months?: unknown; mode?
     existing.uploadedAt = now;
   }
 
-  doc.months.sort((a, b) => a.month - b.month);
+  sortMonths(doc.months);
   doc.updatedBy = userId as never;
   doc.markModified("months");
   await doc.save();
   return getReport(year);
 };
 
-export const clearMonth = async (year: number, month: number, userId: string) => {
+export const clearMonth = async (year: number, month: number, userId: string, rawWeek?: unknown) => {
   assertYear(year);
   if (!Number.isInteger(month) || month < 1 || month > 12) throw new ApiError(400, "Tháng không hợp lệ");
+  const hasWeek = rawWeek !== undefined && rawWeek !== null && rawWeek !== "";
+  const week = hasWeek ? parseWeek(rawWeek) : null;
   const doc = await CaxReport.findOne({ year });
   if (!doc) throw new ApiError(404, `Chưa có số liệu năm ${year}`);
-  doc.months = doc.months.filter((m) => m.month !== month) as typeof doc.months;
+  doc.months = doc.months.filter((m) =>
+    week === null ? m.month !== month : m.month !== month || (m.week || 0) !== week,
+  ) as typeof doc.months;
   doc.updatedBy = userId as never;
   await doc.save();
   return getReport(year);
 };
 
 /**
- * Nhập tay trên bảng (web): ghi đè từng ô của 1 tháng (n = 0 → xoá ô) và/hoặc sửa ghi chú tháng.
- * Tháng chưa có số liệu → tạo mới (không có tên tệp).
+ * Nhập tay trên bảng (web / app): ghi đè từng ô của 1 tháng hoặc 1 tuần trong tháng (n = 0 → xoá ô)
+ * và/hoặc sửa ghi chú. Chưa có số liệu → tạo mới (không có tên tệp).
  */
-export const setCells = async (year: number, month: number, body: { cells?: unknown; notes?: unknown }, userId: string) => {
+export const setCells = async (
+  year: number,
+  month: number,
+  body: { week?: unknown; cells?: unknown; notes?: unknown },
+  userId: string,
+) => {
   assertYear(year);
   if (!Number.isInteger(month) || month < 1 || month > 12) throw new ApiError(400, "Tháng không hợp lệ");
+  const week = parseWeek(body.week);
   const cellsIn = body.cells === undefined ? [] : body.cells;
   if (!Array.isArray(cellsIn)) throw new ApiError(400, "Dữ liệu ô không hợp lệ");
   if (body.notes !== undefined && typeof body.notes !== "string") throw new ApiError(400, "Ghi chú không hợp lệ");
@@ -192,10 +214,10 @@ export const setCells = async (year: number, month: number, body: { cells?: unkn
 
   const valid = await loadValid();
   const doc = await getOrCreate(year, userId);
-  let entry = doc.months.find((m) => m.month === month);
+  let entry = doc.months.find((m) => m.month === month && (m.week || 0) === week);
   if (!entry) {
-    doc.months.push({ month, cells: [], notes: "", fileName: "" });
-    entry = doc.months.find((m) => m.month === month)!;
+    doc.months.push({ month, week, cells: [], notes: "", fileName: "" });
+    entry = doc.months.find((m) => m.month === month && (m.week || 0) === week)!;
   }
 
   const cells = new Map(entry.cells.map((c) => [`${c.t}|${c.w}`, { w: c.w, t: c.t, n: c.n }]));
@@ -215,7 +237,7 @@ export const setCells = async (year: number, month: number, body: { cells?: unkn
   if (typeof body.notes === "string") entry.notes = body.notes.trim().slice(0, 5000);
   entry.uploadedBy = userId as never;
   entry.uploadedAt = new Date();
-  doc.months.sort((a, b) => a.month - b.month);
+  sortMonths(doc.months);
   doc.updatedBy = userId as never;
   doc.markModified("months");
   await doc.save();

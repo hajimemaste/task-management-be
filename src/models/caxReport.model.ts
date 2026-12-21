@@ -14,6 +14,8 @@ export interface ICaxCell {
 
 export interface ICaxMonth {
   month: number; // 1–12
+  /** 0 / không có = dữ liệu cũ theo tháng; 1–4 = Tuần 1–4 trong tháng */
+  week?: number;
   cells: ICaxCell[];
   notes: string;
   fileName?: string;
@@ -46,6 +48,7 @@ const CellSchema = new Schema<ICaxCell>(
 const MonthSchema = new Schema<ICaxMonth>(
   {
     month: { type: Number, required: true, min: 1, max: 12 },
+    week: { type: Number, default: 0, min: 0, max: 4 },
     cells: { type: [CellSchema], default: [] },
     notes: { type: String, default: "", maxlength: 5000 },
     fileName: { type: String, default: "" },

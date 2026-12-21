@@ -49,12 +49,17 @@ router.post("/:year/upload", authMiddleware, requireAdmin, async (req, res) => {
 
 router.patch("/:year/months/:month/cells", authMiddleware, requireAdmin, async (req, res) => {
   const data = await cax.setCells(Number(req.params.year), Number(req.params.month), req.body || {}, uid(req));
-  res.json({ success: true, data, message: `Đã lưu số liệu tháng ${req.params.month}` });
+  const w = Number(req.body?.week);
+  const label = Number.isInteger(w) && w >= 1 && w <= 4 ? `tuần ${w} tháng ${req.params.month}` : `tháng ${req.params.month}`;
+  res.json({ success: true, data, message: `Đã lưu số liệu ${label}` });
 });
 
 router.delete("/:year/months/:month", authMiddleware, requireAdmin, async (req, res) => {
-  const data = await cax.clearMonth(Number(req.params.year), Number(req.params.month), uid(req));
-  res.json({ success: true, data, message: `Đã xoá số liệu tháng ${req.params.month}` });
+  const rawWeek = req.query?.week;
+  const data = await cax.clearMonth(Number(req.params.year), Number(req.params.month), uid(req), rawWeek);
+  const w = Number(rawWeek);
+  const label = Number.isInteger(w) && w >= 1 && w <= 4 ? `tuần ${w} tháng ${req.params.month}` : `tháng ${req.params.month}`;
+  res.json({ success: true, data, message: `Đã xoá số liệu ${label}` });
 });
 
 export default router;
