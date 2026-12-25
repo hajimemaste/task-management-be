@@ -7,6 +7,7 @@ import { deleteFolder, renameFolderService } from "./dropbox.service";
 import { User } from "../models/user.model";
 import { Notification } from "../models/notification.model";
 import { toEndOfDay } from "../utils/toEndOfDay";
+import { DAY_MS, vnParts, vnStartOfDay } from "../utils/vnDate";
 import { assertEditable, assertOpenDate } from "./archive.service";
 import {
   GD_CATEGORIES,
@@ -357,9 +358,9 @@ export const getMyTasks = async (
   year?: number,
   module?: TaskModule,
 ) => {
-  const currentMonth = new Date().getMonth() + 1; // 1 -> 12
+  const { month: currentMonth, year: currentYear } = vnParts();
   const filterMonth = month || currentMonth;
-  const filterYear = year || new Date().getFullYear();
+  const filterYear = year || currentYear;
 
   const tasks = await Task.aggregate([
     {
@@ -438,9 +439,9 @@ export const getAllTasks = async (
   year?: number,
   module?: TaskModule,
 ) => {
-  const currentMonth = new Date().getMonth() + 1; // 1 -> 12
+  const { month: currentMonth, year: currentYear } = vnParts();
   const filterMonth = month || currentMonth;
-  const filterYear = year || new Date().getFullYear();
+  const filterYear = year || currentYear;
 
   const tasks = await Task.aggregate([
     { $match: moduleMatch(module) },
@@ -528,13 +529,11 @@ export const filterTasks = async ({
     const deadline: any = {};
 
     if (fromDate) {
-      const [y, m, d] = fromDate.split("-").map(Number);
-      deadline.$gte = new Date(y, m - 1, d, 0, 0, 0, 0);
+      deadline.$gte = vnStartOfDay(fromDate);
     }
 
     if (toDate) {
-      const [y, m, d] = toDate.split("-").map(Number);
-      deadline.$lte = new Date(y, m - 1, d, 23, 59, 59, 999);
+      deadline.$lt = new Date(vnStartOfDay(toDate).getTime() + DAY_MS);
     }
 
     // includeOpen: thêm mọi việc CHƯA XONG ngoài khoảng ngày (màn "Cả năm" chỉ cần 1 lần gọi)
@@ -715,11 +714,8 @@ export const updateTask = async ({
 
     task.deadline = deadlineDate;
 
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-
-    const deadlineOnly = new Date(deadlineDate);
-    deadlineOnly.setHours(0, 0, 0, 0);
+    const today = vnStartOfDay();
+    const deadlineOnly = vnStartOfDay(deadlineDate);
 
     if (deadlineOnly.getTime() < today.getTime()) {
       task.status = "OVERDUE";

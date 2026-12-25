@@ -19,6 +19,9 @@ import { sendNotificationToMany } from "../services/notification.service";
 import ExcelJS from "exceljs";
 import { User } from "../models/user.model";
 import { assertEditable, assertOpenDate } from "./archive.service";
+import { DAY_MS, formatVnDate, vnParts, vnStartOfDay } from "../utils/vnDate";
+
+const DEFAULT_DEADLINE_DAYS = 5;
 
 /**
  * Tab Chuyên môn chỉ dùng 20 loại vụ cố định — loại vụ thêm mới ở tab Số liệu CAX KHÔNG đồng bộ sang đây
@@ -161,8 +164,7 @@ export const createCase = async ({
 // =======================
 
 export const getOrCreateMonthlyCase = async (date: Date) => {
-  const month = date.getMonth() + 1;
-  const year = date.getFullYear();
+  const { month, year } = vnParts(date);
 
   let doc = await ProfessionalCase.findOne({
     caseMonth: month,
@@ -187,11 +189,15 @@ export const addCaseItem = async ({
   workDate,
   data,
   userId,
+  userRole,
 }: {
   workDate: Date;
-  data: Partial<ICaseItem>;
+  data: Partial<ICaseItem> & { submissionDeadline?: string | Date | null };
   userId: string;
+  userRole?: string;
 }) => {
+  const isAdmin = userRole === "admin" || userRole === "dev";
+  const rawDeadline = data?.submissionDeadline;
   data = pickFields(data, ITEM_FIELDS) as Partial<ICaseItem>;
 
   if (!workDate) {
@@ -225,9 +231,14 @@ export const addCaseItem = async ({
 
   const isDone = data.progress && DONE_PROGRESS.includes(data.progress);
 
+  const defaultDeadline = new Date(vnStartOfDay(workDate).getTime() + DEFAULT_DEADLINE_DAYS * DAY_MS);
+  const submissionDeadline =
+    isAdmin && rawDeadline ? vnStartOfDay(rawDeadline) : defaultDeadline;
+
   const newItem = {
     ...data,
     workDate,
+    submissionDeadline,
     createdBy: new Types.ObjectId(userId),
     completedAt: isDone ? new Date() : undefined,
   };
@@ -291,11 +302,15 @@ export const updateCaseItem = async ({
   itemId,
   data,
   userId,
+  userRole,
 }: {
   itemId: string;
-  data: Partial<ICaseItem>;
+  data: Partial<ICaseItem> & { submissionDeadline?: string | Date | null };
   userId: string;
+  userRole?: string;
 }) => {
+  const isAdmin = userRole === "admin" || userRole === "dev";
+  const rawDeadline = data?.submissionDeadline;
   data = pickFields(data, ITEM_FIELDS) as Partial<ICaseItem>;
   if (data.caseType !== undefined) assertCaseType(data.caseType);
   if (data.procedures !== undefined) data.procedures = normalizeProcedures(data.procedures);
@@ -353,6 +368,12 @@ export const updateCaseItem = async ({
   Object.keys(data).forEach((key) => {
     updateData[`mainContent.$.${key}`] = (data as any)[key];
   });
+
+  if (isAdmin && rawDeadline !== undefined) {
+    updateData["mainContent.$.submissionDeadline"] = rawDeadline
+      ? vnStartOfDay(rawDeadline)
+      : null;
+  }
 
   const DONE_PROGRESS = [
     "DONE_HANDOVER",
@@ -889,9 +910,10 @@ export const setSubmissionDeadline = async ({
 
   await assertEditable(item.workDate, { unfinished: item.progress === "PENDING" });
 
-  item.submissionDeadline = submissionDeadline;
+  const normalizedDeadline = vnStartOfDay(submissionDeadline);
+  item.submissionDeadline = normalizedDeadline;
 
-  const deadlineStr = new Date(submissionDeadline).toLocaleDateString("vi-VN");
+  const deadlineStr = formatVnDate(normalizedDeadline);
 
   await caseDoc.save();
 

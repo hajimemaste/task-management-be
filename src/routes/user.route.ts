@@ -55,6 +55,9 @@ router.get(
   userController.getCompletedTasksByUserController,
 );
 
+router.get("/late-items", authMiddleware, userController.getLateItemsController);
+router.get("/completed-items", authMiddleware, userController.getCompletedItemsController);
+
 // routes/dashboard.route.ts
 router.get("/dashboard", authMiddleware, userController.getDashboardController);
 router.get("/dashboard/bundle", authMiddleware, userController.getDashboardBundleController);

@@ -2,12 +2,7 @@ import cron from "node-cron";
 import { Task } from "../models/task.model";
 import { sendNotificationToMany } from "../services/notification.service";
 import { NotificationType } from "../interfaces/notification.interface";
-
-const startOfDay = (date: Date) => {
-  const d = new Date(date);
-  d.setHours(0, 0, 0, 0);
-  return d;
-};
+import { vnDateKey, vnDiffDays, vnStartOfDay } from "../utils/vnDate";
 
 export const startTaskCron = () => {
   cron.schedule(
@@ -16,16 +11,17 @@ export const startTaskCron = () => {
       console.log("⏰ Running task deadline cron...");
 
       const now = new Date();
-      const today = startOfDay(now);
+      const today = vnStartOfDay(now);
+      const todayKey = vnDateKey(now);
 
       try {
         // =======================
-        // 🔥 1. UPDATE OVERDUE (SO THEO NGÀY)
+        // 🔥 1. UPDATE OVERDUE (CHỈ SO NGÀY LỊCH VN)
         // =======================
         await Task.updateMany(
           {
             status: "ACTIVE",
-            deadline: { $lt: today }, // ✅ chỉ so ngày
+            deadline: { $lt: today },
           },
           {
             $set: { status: "OVERDUE" },
@@ -40,11 +36,7 @@ export const startTaskCron = () => {
         });
 
         for (const task of tasks) {
-          const deadline = startOfDay(new Date(task.deadline));
-
-          const diffDays = Math.floor(
-            (deadline.getTime() - today.getTime()) / (1000 * 60 * 60 * 24),
-          );
+          const diffDays = vnDiffDays(task.deadline, now);
 
           // =======================
           // 🔥 3. BUILD MESSAGE
@@ -67,13 +59,11 @@ export const startTaskCron = () => {
           // =======================
           // 🔥 4. CHỐNG SPAM
           // =======================
-          const todayStr = today.toDateString();
-
           const lastSent = task.lastReminderAt
-            ? new Date(task.lastReminderAt).toDateString()
+            ? vnDateKey(task.lastReminderAt)
             : null;
 
-          if (lastSent === todayStr) continue;
+          if (lastSent === todayKey) continue;
 
           // =======================
           // 🔥 5. PHÂN LOẠI

@@ -10,6 +10,8 @@ import {
   getStatisticsPeriod,
   getDashboardData,
   getMyStatisticsAggregate,
+  getLateItemsService,
+  getCompletedItemsService,
 } from "../services/user.service";
 import * as taskService from "../services/task.service";
 import * as professionalService from "../services/professionalCase.service";
@@ -254,6 +256,50 @@ export const getDashboardController = async (req: Request, res: Response) => {
     res.status(500).json({
       success: false,
       message: "Get dashboard failed",
+    });
+  }
+};
+
+export const getCompletedItemsController = async (req: Request, res: Response) => {
+  try {
+    const { userId, mode, month, year, from, to } = req.query;
+    const data = await getCompletedItemsService({
+      userId: userId ? String(userId) : undefined,
+      mode: mode ? String(mode) : undefined,
+      month: month ? Number(month) : undefined,
+      year: year ? Number(year) : undefined,
+      from: from ? String(from) : undefined,
+      to: to ? String(to) : undefined,
+    });
+    res.status(200).json({ success: true, data });
+  } catch (err: any) {
+    console.error("❌ Completed items error:", err);
+    res.status(err.status || 500).json({
+      success: false,
+      message: err.message || "Get completed items failed",
+    });
+  }
+};
+
+export const getLateItemsController = async (req: Request, res: Response) => {
+  try {
+    const { userId, mode, month, year, from, to } = req.query;
+    const data = await getLateItemsService({
+      requesterId: req.user!.id.toString(),
+      requesterRole: req.user!.role.toString(),
+      userId: userId ? String(userId) : undefined,
+      mode: mode ? String(mode) : undefined,
+      month: month ? Number(month) : undefined,
+      year: year ? Number(year) : undefined,
+      from: from ? String(from) : undefined,
+      to: to ? String(to) : undefined,
+    });
+    res.status(200).json({ success: true, data });
+  } catch (err: any) {
+    console.error("❌ Late items error:", err);
+    res.status(err.status || 500).json({
+      success: false,
+      message: err.message || "Get late items failed",
     });
   }
 };

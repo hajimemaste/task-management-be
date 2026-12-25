@@ -64,6 +64,7 @@ export const addCaseItem = async (req: Request, res: Response) => {
     workDate: new Date(workDate),
     data: rest,
     userId: userId.toString(),
+    userRole: req.user!.role?.toString(),
   });
 
   res.json({
@@ -89,6 +90,7 @@ export const updateCaseItem = async (req: Request, res: Response) => {
     itemId: rawItemId,
     data: req.body,
     userId: userId.toString(),
+    userRole: req.user!.role?.toString(),
   });
 
   res.json({

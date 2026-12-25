@@ -1,6 +1,7 @@
 import cron from "node-cron";
 import { ProfessionalCase } from "../models/professionalCase.model";
 import { sendNotificationToMany } from "../services/notification.service";
+import { DAY_MS, formatVnDate, vnDateKey, vnDiffDays, vnStartOfDay } from "../utils/vnDate";
 
 export const startProfessionalCaseCron = () => {
   cron.schedule(
@@ -11,12 +12,13 @@ export const startProfessionalCaseCron = () => {
       try {
 
       const now = new Date();
-      const threeDaysLater = new Date(now.getTime() + 3 * 24 * 60 * 60 * 1000);
+      const todayKey = vnDateKey(now);
+      const fourDaysLater = new Date(vnStartOfDay(now).getTime() + 4 * DAY_MS);
 
       const cases = await ProfessionalCase.find({
         "mainContent.submissionDeadline": {
           $ne: null,
-          $lte: threeDaysLater,
+          $lt: fourDaysLater,
         },
       });
 
@@ -33,30 +35,18 @@ export const startProfessionalCaseCron = () => {
           if (!item.submissionDeadline) continue;
           if (DONE_PROGRESS.includes(item.progress)) continue;
 
-          const deadline = new Date(item.submissionDeadline);
-
-          const startOfToday = new Date();
-          startOfToday.setHours(0, 0, 0, 0);
-
-          const startOfDeadline = new Date(deadline);
-          startOfDeadline.setHours(0, 0, 0, 0);
-
-          const diffDays = Math.round(
-            (startOfDeadline.getTime() - startOfToday.getTime()) /
-              (1000 * 60 * 60 * 24),
-          );
+          const diffDays = vnDiffDays(item.submissionDeadline, now);
 
           if (![3, 1, 0, -1].includes(diffDays)) continue;
 
           // 🔥 chống spam
-          const today = now.toDateString();
           const lastSent = item.lastReminderAt
-            ? new Date(item.lastReminderAt).toDateString()
+            ? vnDateKey(item.lastReminderAt)
             : null;
 
-          if (lastSent === today) continue;
+          if (lastSent === todayKey) continue;
 
-          const deadlineStr = deadline.toLocaleDateString("vi-VN");
+          const deadlineStr = formatVnDate(item.submissionDeadline);
 
           let message = "";
 

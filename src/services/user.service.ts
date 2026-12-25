@@ -8,6 +8,14 @@ import { Notification } from "../models/notification.model";
 import { userScopeFilter } from "../utils/requestContext";
 import { isMasterEmail } from "../utils/master";
 import { pickFields } from "../utils/pick";
+import {
+  DAY_MS,
+  vnDiffDays,
+  vnMonthRange,
+  vnParts,
+  vnStartOfDay,
+  vnYearRange,
+} from "../utils/vnDate";
 
 /** Field người dùng được tự sửa trong hồ sơ — KHÔNG có role, status, email, password, fcmTokens... */
 const PROFILE_FIELDS = [
@@ -153,10 +161,63 @@ interface StatsScope {
   end: Date;
 }
 
+const lateTaskAggOr = (today: Date) => [
+  // 🔴 chưa hoàn thành / chưa được duyệt và đã quá hạn (theo ngày lịch VN)
+  // Bao gồm cả PENDING_APPROVAL: quá hạn chưa duyệt vẫn tính quá hạn để thành viên nhắc chỉ huy duyệt trước deadline
+  {
+    $and: [
+      { $not: [{ $in: ["$status", ["COMPLETED", "CANCELLED"]] }] },
+      { $lt: ["$deadline", today] },
+    ],
+  },
+  // 🔴 đã hoàn thành (được duyệt) nhưng trễ — xét theo ngày duyệt (approvedAt, fallback completedAt với dữ liệu cũ)
+  {
+    $and: [
+      { $eq: ["$status", "COMPLETED"] },
+      { $ne: [{ $ifNull: ["$approvedAt", "$completedAt"] }, null] },
+      {
+        $gt: [
+          {
+            $dateTrunc: {
+              date: { $ifNull: ["$approvedAt", "$completedAt"] },
+              unit: "day",
+              timezone: "Asia/Ho_Chi_Minh",
+            },
+          },
+          {
+            $dateTrunc: {
+              date: "$deadline",
+              unit: "day",
+              timezone: "Asia/Ho_Chi_Minh",
+            },
+          },
+        ],
+      },
+    ],
+  },
+];
+
+const lateTaskQueryOr = (today: Date) => [
+  { status: { $nin: ["COMPLETED", "CANCELLED"] }, deadline: { $lt: today } },
+  {
+    status: "COMPLETED",
+    $expr: {
+      $and: [
+        { $ne: [{ $ifNull: ["$approvedAt", "$completedAt"] }, null] },
+        {
+          $gt: [
+            { $dateTrunc: { date: { $ifNull: ["$approvedAt", "$completedAt"] }, unit: "day", timezone: "Asia/Ho_Chi_Minh" } },
+            { $dateTrunc: { date: "$deadline", unit: "day", timezone: "Asia/Ho_Chi_Minh" } },
+          ],
+        },
+      ],
+    },
+  },
+];
+
 /** Lõi thống kê dùng chung: 1 tháng (theo hồ sơ tháng) hoặc 1 khoảng ngày (theo ngày làm) */
 const statsCore = async ({ caseMatch, itemMatch, start, end }: StatsScope, users: StatUsers) => {
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
+  const today = vnStartOfDay();
   const itemStage = itemMatch ? [{ $match: itemMatch }] : [];
 
   // =====================
@@ -274,6 +335,37 @@ const statsCore = async ({ caseMatch, itemMatch, start, end }: StatsScope, users
   // =====================
   // 🔵 TASK STATS (THEO USER)
   // =====================
+  const lateTaskOr = lateTaskAggOr(today);
+
+  const [totalLateTasks, totalLateCasesAgg] = await Promise.all([
+    Task.countDocuments({
+      deadline: { $gte: start, $lt: end },
+      $or: lateTaskQueryOr(today),
+    }),
+    ProfessionalCase.aggregate([
+      { $match: caseMatch },
+      { $unwind: "$mainContent" },
+      ...itemStage,
+      {
+        $match: {
+          $or: [
+            { "mainContent.progress": "PENDING", "mainContent.submissionDeadline": { $ne: null, $lt: today } },
+            {
+              "mainContent.completedAt": { $ne: null },
+              "mainContent.submissionDeadline": { $ne: null },
+              $expr: {
+                $gt: [
+                  { $dateTrunc: { date: "$mainContent.completedAt", unit: "day", timezone: "Asia/Ho_Chi_Minh" } },
+                  { $dateTrunc: { date: "$mainContent.submissionDeadline", unit: "day", timezone: "Asia/Ho_Chi_Minh" } },
+                ],
+              },
+            },
+          ],
+        },
+      },
+      { $count: "total" },
+    ]),
+  ]);
 
   const taskStats = await Task.aggregate([
     {
@@ -327,41 +419,7 @@ const statsCore = async ({ caseMatch, itemMatch, start, end }: StatsScope, users
           $sum: {
             $cond: [
               {
-                $or: [
-                  // 🔴 chưa hoàn thành nhưng quá hạn (theo ngày)
-                  {
-                    $and: [
-                      { $ne: ["$status", "COMPLETED"] },
-                      { $lt: ["$deadline", today] },
-                    ],
-                  },
-
-                  // 🔴 đã hoàn thành nhưng trễ (so theo ngày)
-                  {
-                    $and: [
-                      { $eq: ["$status", "COMPLETED"] },
-                      { $ne: ["$completedAt", null] },
-                      {
-                        $gt: [
-                          {
-                            $dateTrunc: {
-                              date: "$completedAt",
-                              unit: "day",
-                              timezone: "Asia/Ho_Chi_Minh",
-                            },
-                          },
-                          {
-                            $dateTrunc: {
-                              date: "$deadline",
-                              unit: "day",
-                              timezone: "Asia/Ho_Chi_Minh",
-                            },
-                          },
-                        ],
-                      },
-                    ],
-                  },
-                ],
+                $or: lateTaskOr,
               },
               1,
               0,
@@ -418,30 +476,33 @@ const statsCore = async ({ caseMatch, itemMatch, start, end }: StatsScope, users
     };
   });
 
+  const totalTreHan = totalLateTasks + (totalLateCasesAgg[0]?.total || 0);
+
   return {
     totalHs,
     totalTask,
+    totalTreHan,
     result,
   };
 };
 
-const monthScope = (month: number, year: number): StatsScope => ({
-  caseMatch: { caseMonth: month, caseYear: year },
-  start: new Date(year, month - 1, 1),
-  end: new Date(year, month, 1),
-});
+const monthScope = (month: number, year: number): StatsScope => {
+  const { start, end } = vnMonthRange(year, month);
+  return {
+    caseMatch: { caseMonth: month, caseYear: year },
+    start,
+    end,
+  };
+};
 
 export const getFullStatisticsAggregate = async (month?: number, year?: number) => {
-  const now = new Date();
-  const m = month || now.getMonth() + 1;
-  const y = year || now.getFullYear();
+  const cur = vnParts();
+  const m = month || cur.month;
+  const y = year || cur.year;
   return statsCore(monthScope(m, y), await loadStatUsers());
 };
 
 const MAX_PERIOD_MONTHS = 24;
-/** Ngày "YYYY-MM-DD" theo giờ Việt Nam → mốc đầu ngày */
-const vnDay = (v: string) => new Date(`${v}T00:00:00+07:00`);
-const addDays = (d: Date, n: number) => new Date(d.getTime() + n * 86_400_000);
 const ym = (y: number, m: number) => `${y}-${String(m).padStart(2, "0")}`;
 
 /**
@@ -474,14 +535,13 @@ export const getStatisticsPeriod = async (mode: string, from: string, to: string
       const byDay = { "mainContent.workDate": { $gte: a, $lt: b } };
       return { caseMatch: byDay, itemMatch: byDay, start: a, end: b };
     };
-    const start = vnDay(from);
-    const end = addDays(vnDay(to), 1);
+    const start = vnStartOfDay(from);
+    const end = new Date(vnStartOfDay(to).getTime() + DAY_MS);
     const [fy, fm] = from.split("-").map(Number);
     const [ty, tm] = to.split("-").map(Number);
     const parts: { key: string; a: Date; b: Date }[] = [];
     for (let y = fy, m = fm; (y < ty || (y === ty && m <= tm)) && parts.length < MAX_PERIOD_MONTHS; m === 12 ? ((m = 1), y++) : m++) {
-      const ms = vnDay(`${ym(y, m)}-01`);
-      const me = vnDay(m === 12 ? `${y + 1}-01-01` : `${ym(y, m + 1)}-01`);
+      const { start: ms, end: me } = vnMonthRange(y, m);
       parts.push({ key: ym(y, m), a: ms < start ? start : ms, b: me > end ? end : me });
     }
     const [total, ...points] = await Promise.all([
@@ -495,8 +555,7 @@ export const getStatisticsPeriod = async (mode: string, from: string, to: string
 };
 
 export const getMyStatisticsAggregate = async (userId: string) => {
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
+  const today = vnStartOfDay();
 
   const objectUserId = new Types.ObjectId(userId);
 
@@ -583,41 +642,7 @@ export const getMyStatisticsAggregate = async (userId: string) => {
           $sum: {
             $cond: [
               {
-                $or: [
-                  // 🔴 chưa hoàn thành nhưng quá hạn (theo ngày)
-                  {
-                    $and: [
-                      { $ne: ["$status", "COMPLETED"] },
-                      { $lt: ["$deadline", today] },
-                    ],
-                  },
-
-                  // 🔴 đã hoàn thành nhưng trễ (so theo ngày)
-                  {
-                    $and: [
-                      { $eq: ["$status", "COMPLETED"] },
-                      { $ne: ["$completedAt", null] },
-                      {
-                        $gt: [
-                          {
-                            $dateTrunc: {
-                              date: "$completedAt",
-                              unit: "day",
-                              timezone: "Asia/Ho_Chi_Minh",
-                            },
-                          },
-                          {
-                            $dateTrunc: {
-                              date: "$deadline",
-                              unit: "day",
-                              timezone: "Asia/Ho_Chi_Minh",
-                            },
-                          },
-                        ],
-                      },
-                    ],
-                  },
-                ],
+                $or: lateTaskAggOr(today),
               },
               1,
               0,
@@ -702,12 +727,8 @@ export const getMyStatisticsAggregate = async (userId: string) => {
 
 export const getDashboardData = async (userId: string, role: string) => {
   const now = new Date();
-
-  const startOfDay = new Date();
-  startOfDay.setHours(0, 0, 0, 0);
-
-  const endOfDay = new Date();
-  endOfDay.setHours(23, 59, 59, 999);
+  const startOfDay = vnStartOfDay(now);
+  const tomorrow = new Date(startOfDay.getTime() + DAY_MS);
 
   // dev = góc nhìn admin trong vùng test (Task / Notification đã lọc theo vùng)
   const isAdmin = role === "admin" || role === "dev";
@@ -736,13 +757,13 @@ export const getDashboardData = async (userId: string, role: string) => {
 
   const pendingTask = await Task.countDocuments({
     ...taskFilter,
-    status: { $ne: "COMPLETED" },
+    status: { $nin: ["COMPLETED", "CANCELLED"] },
   });
 
   const overdueTask = await Task.countDocuments({
     ...taskFilter,
-    status: { $ne: "COMPLETED" },
-    deadline: { $lt: now },
+    status: { $nin: ["COMPLETED", "CANCELLED"] },
+    deadline: { $lt: startOfDay },
   });
 
   // =====================
@@ -794,7 +815,7 @@ export const getDashboardData = async (userId: string, role: string) => {
   // =====================
   const urgentTasks = await Task.find({
     ...taskFilter,
-    status: { $nin: ["COMPLETED", "PENDING_APPROVAL"] },
+    status: { $nin: ["COMPLETED", "PENDING_APPROVAL", "CANCELLED"] },
   })
     .sort({ deadline: 1 })
     .limit(5)
@@ -820,8 +841,8 @@ export const getDashboardData = async (userId: string, role: string) => {
   // =====================
   const todayTasks = await Task.countDocuments({
     ...taskFilter,
-    deadline: { $gte: startOfDay, $lte: endOfDay },
-    status: { $ne: "COMPLETED" },
+    deadline: { $gte: startOfDay, $lt: tomorrow },
+    status: { $nin: ["COMPLETED", "CANCELLED"] },
   });
 
   // =====================
@@ -899,4 +920,289 @@ export const getDashboardData = async (userId: string, role: string) => {
 
     chart: last7Days,
   };
+};
+
+export interface LateItemsQuery {
+  requesterId: string;
+  requesterRole: string;
+  userId?: string;
+  mode?: string;
+  month?: number;
+  year?: number;
+  from?: string;
+  to?: string;
+}
+
+/**
+ * Danh sách chi tiết các nhiệm vụ và hồ sơ KNHT chậm / không hoàn thành (khớp rule tính treHan).
+ * - userId truyền vào → lọc riêng cán bộ đó
+ * - không truyền userId: admin/dev xem toàn đơn vị, cán bộ xem của chính mình
+ * - mode: "all" (mặc định) | "month" | "year" | "months" | "range"
+ */
+export const getLateItemsService = async (q: LateItemsQuery) => {
+  const isAdmin = q.requesterRole === "admin" || q.requesterRole === "dev";
+  const targetUserId = q.userId && Types.ObjectId.isValid(q.userId) ? q.userId : !isAdmin ? q.requesterId : undefined;
+
+  const now = new Date();
+  const today = vnStartOfDay(now);
+
+  const mode = q.mode || "all";
+  const taskDateMatch: Record<string, unknown> = {};
+  let caseDocMatch: Record<string, unknown> = {};
+  let caseItemMatch: Record<string, unknown> | null = null;
+
+  if (mode === "month" && q.month && q.year) {
+    const { start, end } = vnMonthRange(q.year, q.month);
+    taskDateMatch.deadline = { $gte: start, $lt: end };
+    caseDocMatch = { caseMonth: q.month, caseYear: q.year };
+  } else if (mode === "year" && q.year) {
+    const { start, end } = vnYearRange(q.year);
+    taskDateMatch.deadline = { $gte: start, $lt: end };
+    caseDocMatch = { caseYear: q.year };
+  } else if (mode === "months" && q.from && q.to) {
+    const [fy, fm] = String(q.from).split("-").map(Number);
+    const [ty, tm] = String(q.to).split("-").map(Number);
+    if (fy && fm && ty && tm) {
+      const start = vnMonthRange(fy, fm).start;
+      const end = vnMonthRange(ty, tm).end;
+      taskDateMatch.deadline = { $gte: start, $lt: end };
+      const months: { caseMonth: number; caseYear: number }[] = [];
+      for (let y = fy, m = fm; (y < ty || (y === ty && m <= tm)) && months.length < MAX_PERIOD_MONTHS; m === 12 ? ((m = 1), y++) : m++) {
+        months.push({ caseMonth: m, caseYear: y });
+      }
+      if (months.length) caseDocMatch = { $or: months };
+    }
+  } else if (mode === "range" && q.from && q.to) {
+    const start = vnStartOfDay(q.from);
+    const end = new Date(vnStartOfDay(q.to).getTime() + DAY_MS);
+    taskDateMatch.deadline = { $gte: start, $lt: end };
+    caseItemMatch = { "mainContent.workDate": { $gte: start, $lt: end } };
+  }
+
+  const targetObjId = targetUserId ? new Types.ObjectId(targetUserId) : null;
+
+  const taskFilter: Record<string, unknown> = {
+    ...taskDateMatch,
+    ...(targetObjId ? { "assignments.userId": targetObjId } : {}),
+    $or: lateTaskQueryOr(today),
+  };
+
+  const [targetUser, rawTasks, rawCases] = await Promise.all([
+    targetObjId ? User.findById(targetObjId).select("name avatar rank position role").lean() : Promise.resolve(null),
+    Task.find(taskFilter)
+      .populate("assignments.userId", "name avatar")
+      .populate("createdBy", "name")
+      .sort({ deadline: -1 })
+      .lean(),
+    ProfessionalCase.aggregate([
+      { $match: caseDocMatch },
+      { $unwind: "$mainContent" },
+      ...(caseItemMatch ? [{ $match: caseItemMatch }] : []),
+      ...(targetObjId ? [{ $match: { "mainContent.officers": targetObjId } }] : []),
+      {
+        $match: {
+          $or: [
+            { "mainContent.progress": "PENDING", "mainContent.submissionDeadline": { $ne: null, $lt: today } },
+            {
+              "mainContent.completedAt": { $ne: null },
+              "mainContent.submissionDeadline": { $ne: null },
+              $expr: {
+                $gt: [
+                  { $dateTrunc: { date: "$mainContent.completedAt", unit: "day", timezone: "Asia/Ho_Chi_Minh" } },
+                  { $dateTrunc: { date: "$mainContent.submissionDeadline", unit: "day", timezone: "Asia/Ho_Chi_Minh" } },
+                ],
+              },
+            },
+          ],
+        },
+      },
+      {
+        $lookup: {
+          from: "users",
+          localField: "mainContent.officers",
+          foreignField: "_id",
+          as: "officerDocs",
+          pipeline: [{ $project: { name: 1, avatar: 1 } }],
+        },
+      },
+      {
+        $project: {
+          _id: "$mainContent._id",
+          caseId: "$_id",
+          caseCode: 1,
+          caseMonth: 1,
+          caseYear: 1,
+          workDate: "$mainContent.workDate",
+          content: "$mainContent.content",
+          caseType: "$mainContent.caseType",
+          ward: "$mainContent.ward",
+          progress: "$mainContent.progress",
+          submissionDeadline: "$mainContent.submissionDeadline",
+          completedAt: "$mainContent.completedAt",
+          officers: "$officerDocs",
+        },
+      },
+      { $sort: { submissionDeadline: -1 } },
+    ]),
+  ]);
+
+  const tasks = rawTasks.map((t: any) => {
+    const completedLate = t.status === "COMPLETED";
+    const doneAt = t.approvedAt || t.completedAt;
+    const endDate = completedLate && doneAt ? new Date(doneAt) : now;
+    return {
+      _id: t._id,
+      title: t.title,
+      module: t.module === "GD" ? "GD" : "TM",
+      category: t.category,
+      level: t.level,
+      requestingUnit: t.requestingUnit,
+      deadline: t.deadline,
+      completedAt: doneAt,
+      status: t.status,
+      assignments: t.assignments || [],
+      createdBy: t.createdBy,
+      lateType: completedLate ? ("completed_late" as const) : ("unfinished" as const),
+      lateDays: Math.max(1, vnDiffDays(endDate, t.deadline)),
+    };
+  });
+
+  const cases = rawCases.map((c: any) => {
+    const completedLate = c.progress !== "PENDING";
+    const endDate = completedLate && c.completedAt ? new Date(c.completedAt) : now;
+    return {
+      ...c,
+      lateType: completedLate ? ("completed_late" as const) : ("unfinished" as const),
+      lateDays: Math.max(1, vnDiffDays(endDate, c.submissionDeadline)),
+    };
+  });
+
+  return {
+    user: targetUser,
+    tasks,
+    cases,
+  };
+};
+
+export interface CompletedItemsQuery {
+  userId?: string;
+  mode?: string;
+  month?: number;
+  year?: number;
+  from?: string;
+  to?: string;
+}
+
+const buildPeriodMatch = (q: Pick<CompletedItemsQuery, "mode" | "month" | "year" | "from" | "to">) => {
+  const mode = q.mode || "all";
+  const taskDateMatch: Record<string, unknown> = {};
+  let caseDocMatch: Record<string, unknown> = {};
+  let caseItemMatch: Record<string, unknown> | null = null;
+
+  if (mode === "month" && q.month && q.year) {
+    const { start, end } = vnMonthRange(q.year, q.month);
+    taskDateMatch.deadline = { $gte: start, $lt: end };
+    caseDocMatch = { caseMonth: q.month, caseYear: q.year };
+  } else if (mode === "year" && q.year) {
+    const { start, end } = vnYearRange(q.year);
+    taskDateMatch.deadline = { $gte: start, $lt: end };
+    caseDocMatch = { caseYear: q.year };
+  } else if (mode === "months" && q.from && q.to) {
+    const [fy, fm] = String(q.from).split("-").map(Number);
+    const [ty, tm] = String(q.to).split("-").map(Number);
+    if (fy && fm && ty && tm) {
+      taskDateMatch.deadline = { $gte: vnMonthRange(fy, fm).start, $lt: vnMonthRange(ty, tm).end };
+      const months: { caseMonth: number; caseYear: number }[] = [];
+      for (let y = fy, m = fm; (y < ty || (y === ty && m <= tm)) && months.length < MAX_PERIOD_MONTHS; m === 12 ? ((m = 1), y++) : m++) {
+        months.push({ caseMonth: m, caseYear: y });
+      }
+      if (months.length) caseDocMatch = { $or: months };
+    }
+  } else if (mode === "range" && q.from && q.to) {
+    const start = vnStartOfDay(q.from);
+    const end = new Date(vnStartOfDay(q.to).getTime() + DAY_MS);
+    taskDateMatch.deadline = { $gte: start, $lt: end };
+    caseItemMatch = { "mainContent.workDate": { $gte: start, $lt: end } };
+  }
+
+  return { taskDateMatch, caseDocMatch, caseItemMatch };
+};
+
+/**
+ * Danh sách chi tiết các nhiệm vụ / hồ sơ ĐÃ HOÀN THÀNH (Tham mưu, Chuyên môn, Giám định)
+ * trong kỳ đang xem — phục vụ bảng dưới phần biểu đồ Thống kê (cả tập thể lẫn từng cán bộ).
+ * Tiến độ = (ngày hoàn thành - hạn hoàn thành) tính theo ngày lịch VN.
+ */
+export const getCompletedItemsService = async (q: CompletedItemsQuery) => {
+  const targetObjId = q.userId && Types.ObjectId.isValid(q.userId) ? new Types.ObjectId(q.userId) : null;
+  const { taskDateMatch, caseDocMatch, caseItemMatch } = buildPeriodMatch(q);
+
+  const DONE_PROGRESS = ["DONE_HANDOVER", "DONE_CONTACTED", "DONE_NOT_CONTACTED"];
+
+  const [rawTasks, rawCases] = await Promise.all([
+    Task.find({
+      status: "COMPLETED",
+      ...taskDateMatch,
+      ...(targetObjId ? { "assignments.userId": targetObjId } : {}),
+    })
+      .select("title module createdAt deadline completedAt approvedAt")
+      .sort({ approvedAt: -1, completedAt: -1, createdAt: -1 })
+      .lean(),
+    ProfessionalCase.aggregate([
+      { $match: caseDocMatch },
+      { $unwind: "$mainContent" },
+      ...(caseItemMatch ? [{ $match: caseItemMatch }] : []),
+      ...(targetObjId ? [{ $match: { "mainContent.officers": targetObjId } }] : []),
+      { $match: { "mainContent.progress": { $in: DONE_PROGRESS } } },
+      {
+        $project: {
+          _id: "$mainContent._id",
+          caseCode: 1,
+          caseMonth: 1,
+          caseYear: 1,
+          workDate: "$mainContent.workDate",
+          content: "$mainContent.content",
+          submissionDeadline: "$mainContent.submissionDeadline",
+          completedAt: "$mainContent.completedAt",
+        },
+      },
+      { $sort: { completedAt: -1, workDate: -1 } },
+    ]),
+  ]);
+
+  const taskItems = rawTasks.map((t: any) => {
+    const doneAt = t.approvedAt || t.completedAt || null;
+    const dueDate = t.deadline || null;
+    return {
+      _id: t._id.toString(),
+      kind: (t.module === "GD" ? "GD" : "TM") as "TM" | "GD",
+      date: t.createdAt || t.deadline,
+      content: t.title,
+      dueDate,
+      completedAt: doneAt,
+      diffDays: dueDate && doneAt ? vnDiffDays(doneAt, dueDate) : null,
+    };
+  });
+
+  const caseItems = rawCases.map((c: any) => {
+    const doneAt = c.completedAt || null;
+    const dueDate = c.submissionDeadline || null;
+    return {
+      _id: c._id.toString(),
+      kind: "CM" as const,
+      date: c.workDate,
+      content: c.content || c.caseCode || "(Không có nội dung)",
+      dueDate,
+      completedAt: doneAt,
+      diffDays: dueDate && doneAt ? vnDiffDays(doneAt, dueDate) : null,
+      caseMonth: c.caseMonth,
+      caseYear: c.caseYear,
+    };
+  });
+
+  const items = [...taskItems, ...caseItems].sort(
+    (a, b) => new Date(b.completedAt || b.date).getTime() - new Date(a.completedAt || a.date).getTime(),
+  );
+
+  return { items };
 };
